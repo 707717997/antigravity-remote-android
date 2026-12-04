@@ -1,0 +1,9 @@
+.toolchain/
+.gradle/
+build/
+app/build/
+local.properties
+*.jks
+*.apk
+*.bin
+update.json

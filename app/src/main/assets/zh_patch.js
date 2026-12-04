@@ -1,0 +1,349 @@
+(function () {
+  var RAW_DICT = {
+    "New Conversation": "新建对话",
+    "New conversation": "新建对话",
+    "New Chat": "新建对话",
+    "New chat": "新建对话",
+    "Conversations": "对话列表",
+    "Recent": "最近",
+    "Pinned": "已置顶",
+    "Starred": "已星标",
+    "Archived": "已归档",
+    "Archive": "归档",
+    "Unarchive": "取消归档",
+    "Projects": "项目",
+    "Workspaces": "工作区",
+    "Workspace": "工作区",
+    "Scheduled Tasks": "定时任务",
+    "Automations": "自动化任务",
+    "Skills & Customizations": "技能与自定义",
+    "Skills": "技能",
+    "Rules": "规则",
+    "Plugins": "插件",
+    "Plugins Manager": "插件管理",
+    "Marketplace": "应用市场",
+    "MCP Servers": "MCP 服务",
+    "Sidecars": "辅助服务",
+    "Settings": "设置",
+    "Preferences": "偏好设置",
+    "General": "常规",
+    "Application": "应用程序",
+    "App Settings": "应用设置",
+    "Appearance": "外观",
+    "Shortcuts": "快捷键",
+    "Keyboard Shortcuts": "快捷键",
+    "Theme": "主题",
+    "Theme Mode": "主题模式",
+    "Light": "浅色",
+    "Light mode": "浅色模式",
+    "Dark": "深色",
+    "Dark mode": "深色模式",
+    "System": "跟随系统",
+    "Notifications": "通知",
+    "Models": "模型",
+    "Model": "模型",
+    "Model Selection": "模型选择",
+    "Browser": "浏览器",
+    "Give Feedback": "意见反馈",
+    "Feedback": "意见反馈",
+    "Send Feedback": "发送反馈",
+    "Account": "账号",
+    "Accounts": "账号",
+    "Billing": "账单",
+    "Usage": "用量",
+    "Help": "帮助",
+    "Support": "支持",
+    "Documentation": "文档",
+    "Changelog": "更新日志",
+    "About": "关于",
+
+    "Add Context": "添加上下文",
+    "Files": "文件",
+    "File": "文件",
+    "Folder": "文件夹",
+    "Folders": "文件夹",
+    "Mentions": "提及 (@)",
+    "Actions": "操作",
+    "Drive": "云端硬盘",
+    "Google Drive": "Google 云端硬盘",
+    "Images": "图片",
+    "Image": "图片",
+    "Camera": "相机",
+    "Photo": "照片",
+    "Photos": "相册",
+
+    "Remote Control": "远程控制",
+    "Enable Remote Control": "开启远程控制",
+    "Instances": "设备实例",
+    "Devices": "设备",
+    "Switch Instance": "切换设备",
+    "Connect": "连接",
+    "Connected": "已连接",
+    "Connecting...": "连接中...",
+    "Disconnected": "已断开",
+    "Reconnect": "重新连接",
+    "Online": "在线",
+    "Offline": "离线",
+    "Idle": "空闲",
+    "Running": "运行中",
+    "Working": "执行中",
+    "Waiting": "等待中",
+    "Completed": "已完成",
+    "Failed": "失败",
+    "Stopped": "已停止",
+    "Paused": "已暂停",
+
+    "Subagents": "子智能体",
+    "Background Tasks": "后台任务",
+    "Artifacts": "产物",
+    "Files Changed": "已修改文件",
+    "Changed Files": "已修改文件",
+    "Terminals": "终端",
+    "Terminal": "终端",
+    "Console": "控制台",
+    "Output": "输出",
+    "Logs": "日志",
+    "Diff": "差异对比",
+    "Preview": "预览",
+    "Plan": "计划",
+    "Steps": "步骤",
+    "Overview": "概览",
+    "Details": "详情",
+    "History": "历史记录",
+
+    "Permissions": "权限",
+    "Permission Grants": "权限授予",
+    "Tool Execution Policy": "工具执行策略",
+    "Terminal Sandbox": "终端沙盒",
+    "Sandbox Mode": "沙盒模式",
+    "Internet Access Policy": "网络访问策略",
+    "File Access Policy": "文件访问策略",
+    "Command Allowlist": "命令白名单",
+    "Command Denylist": "命令黑名单",
+    "Allow": "允许",
+    "Allow Once": "允许一次",
+    "Allow Always": "始终允许",
+    "Approve": "批准",
+    "Accept": "接受",
+    "Accept All": "全部接受",
+    "Reject": "拒绝",
+    "Reject All": "全部拒绝",
+    "Deny": "拒绝",
+    "Proceed": "继续执行",
+    "Skip": "跳过",
+
+    "Sign in": "登录",
+    "Sign out": "退出登录",
+    "Log in": "登录",
+    "Log out": "退出登录",
+    "Send": "发送",
+    "Submit": "提交",
+    "Cancel": "取消",
+    "Close": "关闭",
+    "Save": "保存",
+    "Save Changes": "保存更改",
+    "Apply": "应用",
+    "Reset": "重置",
+    "Delete": "删除",
+    "Remove": "移除",
+    "Rename": "重命名",
+    "Edit": "编辑",
+    "Copy": "复制",
+    "Copied": "已复制",
+    "Paste": "粘贴",
+    "Share": "分享",
+    "Download": "下载",
+    "Upload": "上传",
+    "Attach": "添加附件",
+    "Search": "搜索",
+    "Filter": "筛选",
+    "Refresh": "刷新",
+    "Reload": "重新加载",
+    "Retry": "重试",
+    "Stop": "停止",
+    "Pause": "暂停",
+    "Resume": "继续",
+    "Continue": "继续",
+    "Back": "返回",
+    "Next": "下一步",
+    "Done": "完成",
+    "Confirm": "确认",
+    "OK": "确定",
+    "Yes": "是",
+    "No": "否",
+    "Enable": "启用",
+    "Disable": "禁用",
+    "Enabled": "已启用",
+    "Disabled": "已禁用",
+    "Install": "安装",
+    "Installed": "已安装",
+    "Uninstall": "卸载",
+    "Update": "更新",
+    "Upgrade": "升级",
+    "Learn more": "了解更多",
+    "View all": "查看全部",
+    "Show more": "展开更多",
+    "Show less": "收起",
+    "Thinking...": "思考中...",
+    "Loading...": "加载中...",
+    "No conversations yet": "暂无对话",
+    "Ask anything...": "输入任何问题或指令...",
+    "Type a message...": "输入消息..."
+  };
+
+  var DICT_LOWER = {};
+  Object.keys(RAW_DICT).forEach(function (k) {
+    DICT_LOWER[k.toLowerCase()] = RAW_DICT[k];
+  });
+
+  var SKIP_TAGS = {
+    SCRIPT: 1, STYLE: 1, NOSCRIPT: 1, CODE: 1, PRE: 1, TEXTAREA: 1, SVG: 1
+  };
+
+  function lookup(text) {
+    if (!text) return null;
+    var trimmed = text.replace(/\s+/g, " ").trim();
+    if (!trimmed || trimmed.length > 64) return null;
+    if (RAW_DICT[trimmed]) return RAW_DICT[trimmed];
+    return DICT_LOWER[trimmed.toLowerCase()] || null;
+  }
+
+  function isMaterialIcon(el) {
+    if (!el || !el.className || typeof el.className !== "string") return false;
+    var cls = el.className;
+    return cls.indexOf("material-icons") !== -1 || cls.indexOf("material-symbols") !== -1 || cls.indexOf("google-symbols") !== -1;
+  }
+
+  function isSkipped(node) {
+    var el = node && node.nodeType === 3 ? node.parentElement : node;
+    while (el) {
+      if (el.tagName && SKIP_TAGS[el.tagName]) return true;
+      if (el.isContentEditable) return true;
+      if (isMaterialIcon(el)) return true;
+      el = el.parentElement;
+    }
+    return false;
+  }
+
+  var stats = { hits: 0, shadows: 0, iframes: 0, blockedIframes: 0 };
+
+  function translateTextNode(node) {
+    if (!node || !node.nodeValue) return;
+    var raw = node.nodeValue;
+    var trimmed = raw.trim();
+    var mapped = lookup(trimmed);
+    if (mapped && mapped !== trimmed) {
+      node.nodeValue = raw.replace(trimmed, mapped);
+      stats.hits++;
+    }
+  }
+
+  function translateAttrs(el) {
+    if (!el || el.nodeType !== 1 || (el.tagName && SKIP_TAGS[el.tagName])) return;
+    var attrs = ["placeholder", "aria-label", "title"];
+    for (var i = 0; i < attrs.length; i++) {
+      var val = el.getAttribute(attrs[i]);
+      var mapped = lookup(val);
+      if (mapped && mapped !== val) {
+        el.setAttribute(attrs[i], mapped);
+        stats.hits++;
+      }
+    }
+  }
+
+  var observedRoots = new WeakSet();
+
+  function observeRoot(root) {
+    if (!root || observedRoots.has(root)) return;
+    observedRoots.add(root);
+    try {
+      var mo = new MutationObserver(function (mutations) {
+        for (var i = 0; i < mutations.length; i++) {
+          var m = mutations[i];
+          if (m.type === "characterData") {
+            if (!isSkipped(m.target)) translateTextNode(m.target);
+          } else if (m.type === "childList") {
+            for (var j = 0; j < m.addedNodes.length; j++) {
+              walk(m.addedNodes[j]);
+            }
+          }
+        }
+      });
+      mo.observe(root, { childList: true, subtree: true, characterData: true });
+    } catch (e) {}
+  }
+
+  function walk(node) {
+    if (!node) return;
+    var nt = node.nodeType;
+    if (nt === 3) {
+      if (!isSkipped(node)) translateTextNode(node);
+      return;
+    }
+    if (nt !== 1 && nt !== 11 && nt !== 9) return;
+    if (nt === 1) {
+      if (isSkipped(node)) return;
+      translateAttrs(node);
+      if (node.shadowRoot) {
+        stats.shadows++;
+        observeRoot(node.shadowRoot);
+        walk(node.shadowRoot);
+      }
+      if (node.tagName === "IFRAME") {
+        stats.iframes++;
+        try {
+          if (node.contentDocument && node.contentDocument.documentElement) {
+            observeRoot(node.contentDocument.documentElement);
+            walk(node.contentDocument.documentElement);
+          }
+        } catch (e) {
+          stats.blockedIframes++;
+        }
+      }
+    }
+    var children = node.childNodes;
+    if (children) {
+      for (var i = 0; i < children.length; i++) {
+        walk(children[i]);
+      }
+    }
+  }
+
+  function sweepAll() {
+    if (!window.__agZhEnabled) return "disabled";
+    stats = { hits: 0, shadows: 0, iframes: 0, blockedIframes: 0 };
+    if (document.documentElement) {
+      observeRoot(document.documentElement);
+      walk(document.documentElement);
+    }
+    if (window.__agClosedShadows && window.__agClosedShadows.length) {
+      for (var i = 0; i < window.__agClosedShadows.length; i++) {
+        var sr = window.__agClosedShadows[i];
+        if (sr) {
+          stats.shadows++;
+          observeRoot(sr);
+          walk(sr);
+        }
+      }
+    }
+    return "hits=" + stats.hits + ",shadows=" + stats.shadows + ",iframes=" + stats.iframes + ",blocked=" + stats.blockedIframes;
+  }
+
+  window.__agZhEnabled = true;
+  window.__agApplyZh = sweepAll;
+
+  if (!window.__agZhLoopStarted) {
+    window.__agZhLoopStarted = true;
+    setInterval(sweepAll, 600);
+    document.addEventListener("click", function () {
+      setTimeout(sweepAll, 100);
+      setTimeout(sweepAll, 350);
+    }, true);
+    document.addEventListener("touchend", function () {
+      setTimeout(sweepAll, 120);
+      setTimeout(sweepAll, 400);
+    }, true);
+  }
+
+  return sweepAll();
+})();
