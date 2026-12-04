@@ -1,6 +1,6 @@
 (function () {
-  if (window.__agZhPatchedV2) return;
-  window.__agZhPatchedV2 = true;
+  if (window.__agZhPatchedV3) return;
+  window.__agZhPatchedV3 = true;
 
   window.__agClosedShadows = window.__agClosedShadows || [];
   try {
@@ -57,9 +57,21 @@
     "Dark mode": "深色模式",
     "System": "跟随系统",
     "Notifications": "通知",
-    "Models": "模型",
+    "Models": "模型与额度",
     "Model": "模型",
     "Model Selection": "模型选择",
+    "Model Quota": "模型额度",
+    "Quota": "额度",
+    "Quotas": "额度",
+    "Remaining": "剩余额度",
+    "Used": "已用",
+    "Available": "可用",
+    "Limit": "限额",
+    "Rate limit": "速率限制",
+    "Credits": "积分额度",
+    "Subscription": "订阅方案",
+    "Plan": "计划",
+    "Context window": "上下文窗口",
     "Browser": "浏览器",
     "Give Feedback": "意见反馈",
     "Feedback": "意见反馈",
@@ -67,7 +79,7 @@
     "Account": "账号",
     "Accounts": "账号",
     "Billing": "账单",
-    "Usage": "用量",
+    "Usage": "用量与额度",
     "Help": "帮助",
     "Support": "支持",
     "Documentation": "文档",
@@ -126,7 +138,6 @@
     "Logs": "日志",
     "Diff": "差异对比",
     "Preview": "预览",
-    "Plan": "计划",
     "Steps": "步骤",
     "Overview": "概览",
     "Details": "详情",
@@ -268,11 +279,15 @@
     "Notify on task completion": "任务完成时发送通知",
     "Default model": "默认模型",
     "Manage available models": "管理可用模型",
+    "Manage models and view quota": "管理可用模型与查看额度",
     "Browser Allowlist": "浏览器允许域名列表",
     "Browser automation": "浏览器自动化",
     "Report a bug": "反馈问题",
     "Feature request": "功能建议",
-    "System default": "跟随系统默认"
+    "System default": "跟随系统默认",
+    "High": "高",
+    "Medium": "中",
+    "Low": "低"
   };
 
   var DICT_LOWER = {};
@@ -297,6 +312,10 @@
     if ((m = /^(\d+)m\s+ago$/i.exec(trimmed))) return m[1] + " 分钟前";
     if ((m = /^(\d+)h\s+ago$/i.exec(trimmed))) return m[1] + " 小时前";
     if ((m = /^(\d+)d\s+ago$/i.exec(trimmed))) return m[1] + " 天前";
+    if ((m = /^Resets?\s+in\s+(.+)$/i.exec(trimmed))) return "额度重置倒计时：" + m[1];
+    if ((m = /^Refreshes?\s+in\s+(.+)$/i.exec(trimmed))) return "额度刷新倒计时：" + m[1];
+    if ((m = /^(\d+%)\s+remaining$/i.exec(trimmed))) return "剩余 " + m[1];
+    if ((m = /^(\d+%)\s+used$/i.exec(trimmed))) return "已用 " + m[1];
     return null;
   }
 
@@ -393,7 +412,121 @@
     }
   }
 
+  function injectMobileCodeCss() {
+    try {
+      if (!document.head || document.getElementById("__ag_mobile_css")) return;
+      var st = document.createElement("style");
+      st.id = "__ag_mobile_css";
+      st.textContent = "pre, code { -webkit-overflow-scrolling: touch; } pre { overflow-x: auto !important; max-width: 100% !important; font-size: 12px !important; line-height: 1.45 !important; }";
+      document.head.appendChild(st);
+    } catch (e) {}
+  }
+
+  function applyTheme(mode) {
+    try {
+      if (!document.documentElement) return;
+      if (mode === "light") {
+        document.documentElement.style.colorScheme = "light";
+        document.documentElement.classList.remove("dark");
+        document.documentElement.classList.add("light");
+        if (document.documentElement.getAttribute("data-theme") === "dark") {
+          document.documentElement.setAttribute("data-theme", "light");
+        }
+      } else if (mode === "dark") {
+        document.documentElement.style.colorScheme = "dark";
+        document.documentElement.classList.remove("light");
+        document.documentElement.classList.add("dark");
+        if (document.documentElement.getAttribute("data-theme") === "light") {
+          document.documentElement.setAttribute("data-theme", "dark");
+        }
+      } else {
+        document.documentElement.style.colorScheme = "light dark";
+      }
+    } catch (e) {}
+  }
+
+  function injectPromptText(text) {
+    try {
+      var target = document.querySelector("textarea, [contenteditable='true']");
+      if (!target) return false;
+      target.focus();
+      if (target.tagName === "TEXTAREA" || target.tagName === "INPUT") {
+        var nativeSetter = Object.getOwnPropertyDescriptor(window.HTMLTextAreaElement.prototype, "value");
+        if (nativeSetter && nativeSetter.set) {
+          nativeSetter.set.call(target, text);
+        } else {
+          target.value = text;
+        }
+        target.dispatchEvent(new Event("input", { bubbles: true }));
+        target.dispatchEvent(new Event("change", { bubbles: true }));
+      } else {
+        target.textContent = text;
+        target.dispatchEvent(new InputEvent("input", { bubbles: true, data: text, inputType: "insertText" }));
+      }
+      return true;
+    } catch (e) {
+      return false;
+    }
+  }
+
+  function clickByTextOrAria(patterns) {
+    var nodes = document.querySelectorAll("button, a, [role='button'], [role='menuitem'], li, div");
+    for (var i = 0; i < nodes.length; i++) {
+      var el = nodes[i];
+      var aria = (el.getAttribute("aria-label") || el.getAttribute("title") || "").trim();
+      var txt = (el.childNodes.length <= 3 ? (el.innerText || "").trim() : "");
+      for (var p = 0; p < patterns.length; p++) {
+        var pat = patterns[p];
+        if (aria === pat || txt === pat || aria.toLowerCase() === pat.toLowerCase() || txt.toLowerCase() === pat.toLowerCase()) {
+          el.click();
+          return true;
+        }
+      }
+    }
+    return false;
+  }
+
+  function openQuotaPanel() {
+    if (clickByTextOrAria(["模型与额度", "Models", "用量与额度", "Usage", "额度", "Quota"])) {
+      return;
+    }
+    var openedSettings = clickByTextOrAria(["设置", "Settings"]);
+    if (openedSettings) {
+      setTimeout(function () {
+        clickByTextOrAria(["模型与额度", "Models", "用量与额度", "Usage", "额度", "Quota"]);
+      }, 380);
+    }
+  }
+
+  function postToTop(payload) {
+    try {
+      if (window.top && window.top !== window) {
+        window.top.postMessage(payload, "*");
+      } else if (window.AndroidBridge) {
+        if (payload.type === "AG_NOTIFY") {
+          window.AndroidBridge.notify(payload.title || "反重力远程", payload.body || "");
+        } else if (payload.type === "AG_TOAST") {
+          window.AndroidBridge.toast(payload.text || "");
+        }
+      }
+    } catch (e) {}
+  }
+
+  function broadcastToIframes(payload) {
+    try {
+      var frames = document.querySelectorAll("iframe");
+      for (var i = 0; i < frames.length; i++) {
+        try {
+          if (frames[i].contentWindow) {
+            frames[i].contentWindow.postMessage(payload, "*");
+          }
+        } catch (e) {}
+      }
+    } catch (e) {}
+  }
+
   function sweepAll() {
+    injectMobileCodeCss();
     if (!window.__agZhEnabled) return "disabled";
     stats.hits = 0;
     stats.shadows = 0;
@@ -416,33 +549,38 @@
 
   window.__agZhEnabled = true;
   window.__agApplyZh = sweepAll;
+  window.__agBroadcast = broadcastToIframes;
 
   window.addEventListener("message", function (ev) {
     try {
-      if (ev && ev.data && ev.data.type === "AG_ZH_SET") {
-        window.__agZhEnabled = !!ev.data.enabled;
+      var d = ev && ev.data;
+      if (!d || !d.type) return;
+      if (d.type === "AG_ZH_SET") {
+        window.__agZhEnabled = !!d.enabled;
         if (window.__agZhEnabled) sweepAll();
+      } else if (d.type === "AG_THEME_SET") {
+        applyTheme(d.mode);
+      } else if (d.type === "AG_INJECT_PROMPT") {
+        if (injectPromptText(d.text)) {
+          postToTop({ type: "AG_TOAST", text: "已填入快捷指令，点发送即可" });
+        }
+      } else if (d.type === "AG_OPEN_QUOTA") {
+        openQuotaPanel();
+      } else if (d.type === "AG_NEED_RELOAD" && window === window.top) {
+        location.reload();
+      } else if (d.type === "AG_NOTIFY" && window === window.top && window.AndroidBridge) {
+        window.AndroidBridge.notify(d.title || "反重力远程", d.body || "");
+      } else if (d.type === "AG_TOAST" && window === window.top && window.AndroidBridge) {
+        window.AndroidBridge.toast(d.text || "");
       }
     } catch (e) {}
   });
 
-  function broadcastToIframes(enabled) {
-    try {
-      var frames = document.querySelectorAll("iframe");
-      for (var i = 0; i < frames.length; i++) {
-        try {
-          if (frames[i].contentWindow) {
-            frames[i].contentWindow.postMessage({ type: "AG_ZH_SET", enabled: enabled }, "*");
-          }
-        } catch (e) {}
-      }
-    } catch (e) {}
-  }
-
-  window.__agBroadcastZh = broadcastToIframes;
-
   var disconnectSince = 0;
-  function checkConnectionHealth() {
+  var workingSince = 0;
+  var approvalNotified = false;
+
+  function checkHealthAndAlerts() {
     try {
       if (!document.body) return;
       var txt = document.body.innerText || "";
@@ -453,36 +591,58 @@
       if (isStuck) {
         if (!disconnectSince) disconnectSince = Date.now();
         var elapsed = Date.now() - disconnectSince;
-        if (elapsed > 10000 && elapsed < 12000) {
+        if (elapsed > 10000 && elapsed < 12500) {
           try { window.dispatchEvent(new Event("online")); } catch (e) {}
         } else if (elapsed >= 18000) {
           disconnectSince = 0;
-          try {
-            if (window.top && window.top !== window) {
-              window.top.postMessage({ type: "AG_NEED_RELOAD" }, "*");
-            } else {
-              location.reload();
-            }
-          } catch (e) {
-            location.reload();
-          }
+          postToTop({ type: "AG_NEED_RELOAD" });
+          if (window === window.top) location.reload();
         }
       } else {
         disconnectSince = 0;
       }
+
+      var hasStopBtn = !!document.querySelector("button[aria-label='Stop'], button[aria-label='停止']");
+      var isWorking = hasStopBtn || txt.indexOf("Thinking...") !== -1 || txt.indexOf("思考中...") !== -1;
+      if (isWorking) {
+        if (!workingSince) workingSince = Date.now();
+      } else if (workingSince > 0) {
+        var dur = Date.now() - workingSince;
+        workingSince = 0;
+        if (dur >= 4000) {
+          postToTop({
+            type: "AG_NOTIFY",
+            title: "反重力任务已完成",
+            body: "智能体已完成本轮回复，点击查看结果"
+          });
+        }
+      }
+
+      var hasApproval = false;
+      var btns = document.querySelectorAll("button");
+      for (var i = 0; i < btns.length; i++) {
+        var bt = (btns[i].innerText || "").trim();
+        if (bt === "Approve" || bt === "Allow Once" || bt === "Allow Always" || bt === "Proceed"
+            || bt === "批准" || bt === "允许一次" || bt === "继续执行") {
+          hasApproval = true;
+          break;
+        }
+      }
+      if (hasApproval && !approvalNotified) {
+        approvalNotified = true;
+        postToTop({
+          type: "AG_NOTIFY",
+          title: "等待你的授权确认",
+          body: "智能体正在请求批准执行操作，请回到应用确认"
+        });
+      } else if (!hasApproval) {
+        approvalNotified = false;
+      }
     } catch (e) {}
   }
 
-  window.addEventListener("message", function (ev) {
-    try {
-      if (ev && ev.data && ev.data.type === "AG_NEED_RELOAD" && window === window.top) {
-        location.reload();
-      }
-    } catch (e) {}
-  });
-
   setInterval(sweepAll, 600);
-  setInterval(checkConnectionHealth, 2500);
+  setInterval(checkHealthAndAlerts, 2500);
   document.addEventListener("click", function () {
     setTimeout(sweepAll, 100);
     setTimeout(sweepAll, 350);

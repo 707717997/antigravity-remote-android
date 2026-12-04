@@ -1,11 +1,18 @@
 package com.antigravity.remote;
 
+import android.Manifest;
 import android.annotation.SuppressLint;
 import android.app.Activity;
+import android.app.Notification;
+import android.app.NotificationChannel;
+import android.app.NotificationManager;
+import android.app.PendingIntent;
 import android.content.ActivityNotFoundException;
 import android.content.Context;
 import android.content.Intent;
 import android.content.SharedPreferences;
+import android.content.pm.PackageManager;
+import android.content.res.Configuration;
 import android.graphics.Bitmap;
 import android.graphics.Color;
 import android.graphics.Typeface;
@@ -13,7 +20,10 @@ import android.graphics.drawable.GradientDrawable;
 import android.net.ConnectivityManager;
 import android.net.Network;
 import android.net.Uri;
+import android.os.Build;
 import android.os.Bundle;
+import android.os.VibrationEffect;
+import android.os.Vibrator;
 import android.provider.Settings;
 import android.text.InputType;
 import android.util.TypedValue;
@@ -22,6 +32,7 @@ import android.view.View;
 import android.view.Window;
 import android.view.WindowManager;
 import android.webkit.CookieManager;
+import android.webkit.JavascriptInterface;
 import android.webkit.ValueCallback;
 import android.webkit.WebChromeClient;
 import android.webkit.WebResourceRequest;
@@ -31,6 +42,7 @@ import android.webkit.WebViewClient;
 import android.widget.Button;
 import android.widget.EditText;
 import android.widget.FrameLayout;
+import android.widget.HorizontalScrollView;
 import android.widget.LinearLayout;
 import android.widget.ProgressBar;
 import android.widget.ScrollView;
@@ -44,9 +56,16 @@ import androidx.webkit.ScriptHandler;
 import androidx.webkit.WebViewCompat;
 import androidx.webkit.WebViewFeature;
 
+import org.json.JSONObject;
+
 import java.io.BufferedReader;
+import java.io.File;
+import java.io.FileInputStream;
+import java.io.FileOutputStream;
 import java.io.InputStream;
 import java.io.InputStreamReader;
+import java.net.HttpURLConnection;
+import java.net.URL;
 import java.nio.charset.StandardCharsets;
 import java.util.Collections;
 import java.util.HashMap;
@@ -56,13 +75,33 @@ public class MainActivity extends Activity {
 
     private static final String PREFS_NAME = "antigravity_remote_prefs";
     private static final String KEY_URL = "remote_url";
+    private static final String KEY_BOOKMARK_1 = "bookmark_1";
+    private static final String KEY_BOOKMARK_2 = "bookmark_2";
     private static final String KEY_UPDATE_URL = "update_feed_url";
     private static final String KEY_AUTO_CHECK_UPDATE = "auto_check_update";
     private static final String KEY_ZH_ENABLED = "zh_enabled";
-    private static final String KEY_LIGHT_PREF = "light_pref";
+    private static final String KEY_THEME_MODE = "theme_mode"; // light, dark, system
+    private static final String KEY_KEEP_SCREEN_ON = "keep_screen_on";
+    private static final String KEY_NOTIFY_ENABLED = "notify_enabled";
+    private static final String KEY_TEXT_ZOOM = "text_zoom";
+    private static final String KEY_QUICK_BAR_VISIBLE = "quick_bar_visible";
+    private static final String KEY_QUICK_PROMPTS = "quick_prompts";
+
     private static final String DEFAULT_URL = "https://antigravity.google.com";
-    private static final String DEFAULT_UPDATE_URL = "https://api.github.com/repos/707717997/antigravity-remote-android/releases/latest";
+    private static final String DEFAULT_UPDATE_URL =
+            "https://api.github.com/repos/707717997/antigravity-remote-android/releases/latest";
+    private static final String HOT_ZH_URL =
+            "https://raw.githubusercontent.com/707717997/antigravity-remote-android/main/app/src/main/assets/zh_patch.js";
+    private static final String DEFAULT_PROMPTS =
+            "继续,总结当前进度,检查报错,/compact,/plan,帮我提交 Git";
+
+    private static final String NOTIFY_CHANNEL_ID = "ag_remote_alerts";
     private static final int FILE_CHOOSER_REQUEST = 1001;
+    private static final int NOTIFY_PERM_REQUEST = 1002;
+
+    private static final String CHROME_MOBILE_UA =
+            "Mozilla/5.0 (Linux; Android 14; Pixel 8) AppleWebKit/537.36 " +
+            "(KHTML, like Gecko) Chrome/131.0.0.0 Mobile Safari/537.36";
 
     private static final String SHADOW_HOOK_JS =
             "(function(){" +
@@ -81,32 +120,41 @@ public class MainActivity extends Activity {
             "  } catch(e){}" +
             "})();";
 
-    private static final String CHROME_MOBILE_UA =
-            "Mozilla/5.0 (Linux; Android 14; Pixel 8) AppleWebKit/537.36 " +
-            "(KHTML, like Gecko) Chrome/131.0.0.0 Mobile Safari/537.36";
-
     private SharedPreferences prefs;
+    private LinearLayout rootLayout;
+    private LinearLayout topBar;
+    private View topDivider;
+    private HorizontalScrollView quickBarScroll;
+    private LinearLayout quickBarRow;
+    private Button exitFullscreenBtn;
     private WebView webView;
     private ProgressBar progressBar;
     private ScrollView settingsPanel;
     private EditText urlInput;
+    private EditText bookmark1Input;
+    private EditText bookmark2Input;
     private EditText updateUrlInput;
+    private EditText promptsInput;
     private Button zhToggleBtn;
     private TextView titleView;
+
     private String zhPatchScript = "";
     private ScriptHandler zhScriptHandler;
     private ValueCallback<Uri[]> filePathCallback;
     private ConnectivityManager.NetworkCallback networkCallback;
     private long lastNetworkReconnectMs = 0L;
+    private long lastNotifyMs = 0L;
+    private boolean isFullscreen = false;
 
     @Override
     protected void onCreate(Bundle savedInstanceState) {
         super.onCreate(savedInstanceState);
 
         prefs = getSharedPreferences(PREFS_NAME, MODE_PRIVATE);
-        zhPatchScript = loadAssetText("zh_patch.js");
+        zhPatchScript = loadBestZhScript();
+        createNotificationChannel();
 
-        setupLightSystemBars();
+        applySystemBarsAndKeepAwake();
         setContentView(buildUi());
         registerNetworkMonitor();
         loadTargetUrl(getSavedUrl());
@@ -117,59 +165,98 @@ public class MainActivity extends Activity {
                 AppUpdater.checkForUpdate(this, feed, true);
             }
         }
+        hotUpdateZhScript(true);
     }
 
-    private void setupLightSystemBars() {
+    private boolean isEffectiveDark() {
+        String mode = getThemeMode();
+        if ("dark".equals(mode)) return true;
+        if ("light".equals(mode)) return false;
+        int uiMode = getResources().getConfiguration().uiMode & Configuration.UI_MODE_NIGHT_MASK;
+        return uiMode == Configuration.UI_MODE_NIGHT_YES;
+    }
+
+    private void applySystemBarsAndKeepAwake() {
         Window window = getWindow();
         window.addFlags(WindowManager.LayoutParams.FLAG_DRAWS_SYSTEM_BAR_BACKGROUNDS);
-        window.setStatusBarColor(Color.WHITE);
-        window.setNavigationBarColor(Color.WHITE);
+        boolean dark = isEffectiveDark();
+        int barColor = dark ? Color.parseColor("#0F172A") : Color.WHITE;
+        window.setStatusBarColor(barColor);
+        window.setNavigationBarColor(barColor);
         View decor = window.getDecorView();
-        decor.setSystemUiVisibility(
-                View.SYSTEM_UI_FLAG_LIGHT_STATUS_BAR | View.SYSTEM_UI_FLAG_LIGHT_NAVIGATION_BAR);
+        if (dark) {
+            decor.setSystemUiVisibility(0);
+        } else {
+            decor.setSystemUiVisibility(
+                    View.SYSTEM_UI_FLAG_LIGHT_STATUS_BAR | View.SYSTEM_UI_FLAG_LIGHT_NAVIGATION_BAR);
+        }
+        if (isKeepScreenOn()) {
+            window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
+        } else {
+            window.clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
+        }
     }
 
     @SuppressLint("SetJavaScriptEnabled")
     private View buildUi() {
-        int bgLight = Color.parseColor("#F8FAFC");
-        int surfaceWhite = Color.WHITE;
-        int borderLight = Color.parseColor("#E2E8F0");
+        boolean dark = isEffectiveDark();
+        int bgMain = dark ? Color.parseColor("#0B0E14") : Color.parseColor("#F8FAFC");
+        int surface = dark ? Color.parseColor("#141923") : Color.WHITE;
+        int border = dark ? Color.parseColor("#252D3D") : Color.parseColor("#E2E8F0");
         int accentBlue = Color.parseColor("#2563EB");
-        int accentSoft = Color.parseColor("#EFF6FF");
-        int textPrimary = Color.parseColor("#0F172A");
-        int textSecondary = Color.parseColor("#64748B");
+        int accentSoft = dark ? Color.parseColor("#1E293B") : Color.parseColor("#EFF6FF");
+        int textPrimary = dark ? Color.parseColor("#F1F5F9") : Color.parseColor("#0F172A");
+        int textSecondary = dark ? Color.parseColor("#94A3B8") : Color.parseColor("#64748B");
 
-        LinearLayout root = new LinearLayout(this);
-        root.setOrientation(LinearLayout.VERTICAL);
-        root.setBackgroundColor(bgLight);
+        rootLayout = new LinearLayout(this);
+        rootLayout.setOrientation(LinearLayout.VERTICAL);
+        rootLayout.setBackgroundColor(bgMain);
 
-        // Top Light Toolbar
-        LinearLayout topBar = new LinearLayout(this);
+        // Top Toolbar
+        topBar = new LinearLayout(this);
         topBar.setOrientation(LinearLayout.HORIZONTAL);
-        topBar.setBackgroundColor(surfaceWhite);
+        topBar.setBackgroundColor(surface);
         topBar.setGravity(Gravity.CENTER_VERTICAL);
-        topBar.setPadding(dp(12), dp(8), dp(12), dp(8));
+        topBar.setPadding(dp(10), dp(7), dp(10), dp(7));
 
         titleView = new TextView(this);
-        titleView.setText("反重力远程");
+        titleView.setText("反重力");
         titleView.setTextColor(textPrimary);
-        titleView.setTextSize(TypedValue.COMPLEX_UNIT_SP, 16);
+        titleView.setTextSize(TypedValue.COMPLEX_UNIT_SP, 15);
         titleView.setTypeface(Typeface.DEFAULT_BOLD);
-        LinearLayout.LayoutParams titleParams = new LinearLayout.LayoutParams(
-                0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f);
-        topBar.addView(titleView, titleParams);
+        topBar.addView(titleView, new LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f));
 
-        zhToggleBtn = makeToolbarPill(isZhEnabled() ? "汉化:开" : "汉化:关", accentBlue, accentSoft);
+        Button quickToggleBtn = makeToolbarPill("快捷", textPrimary, bgMain);
+        quickToggleBtn.setOnClickListener(v -> {
+            boolean show = quickBarScroll.getVisibility() != View.VISIBLE;
+            quickBarScroll.setVisibility(show ? View.VISIBLE : View.GONE);
+            prefs.edit().putBoolean(KEY_QUICK_BAR_VISIBLE, show).apply();
+        });
+        topBar.addView(quickToggleBtn, makeToolbarMargin());
+
+        Button quotaBtn = makeToolbarPill("额度", Color.parseColor("#0F766E"), accentSoft);
+        quotaBtn.setOnClickListener(v -> {
+            settingsPanel.setVisibility(View.GONE);
+            broadcastMessage("{\"type\":\"AG_OPEN_QUOTA\"}");
+            Toast.makeText(this, "正在打开模型与额度面板...", Toast.LENGTH_SHORT).show();
+        });
+        topBar.addView(quotaBtn, makeToolbarMargin());
+
+        Button fsBtn = makeToolbarPill("全屏", textPrimary, bgMain);
+        fsBtn.setOnClickListener(v -> setFullscreenMode(true));
+        topBar.addView(fsBtn, makeToolbarMargin());
+
+        zhToggleBtn = makeToolbarPill(isZhEnabled() ? "汉:开" : "汉:关", accentBlue, accentSoft);
         zhToggleBtn.setOnClickListener(v -> {
             boolean next = !isZhEnabled();
             prefs.edit().putBoolean(KEY_ZH_ENABLED, next).apply();
-            zhToggleBtn.setText(next ? "汉化:开" : "汉化:关");
+            zhToggleBtn.setText(next ? "汉:开" : "汉:关");
             syncDocumentStartScript();
             if (next) {
-                webView.evaluateJavascript("if(window.__agBroadcastZh)window.__agBroadcastZh(true);if(window.__agApplyZh)window.__agApplyZh();", null);
-                Toast.makeText(this, "已开启全框架菜单汉化", Toast.LENGTH_SHORT).show();
+                broadcastMessage("{\"type\":\"AG_ZH_SET\",\"enabled\":true}");
+                Toast.makeText(this, "已开启全框架汉化", Toast.LENGTH_SHORT).show();
             } else {
-                webView.evaluateJavascript("window.__agZhEnabled=false;if(window.__agBroadcastZh)window.__agBroadcastZh(false);", null);
+                broadcastMessage("{\"type\":\"AG_ZH_SET\",\"enabled\":false}");
                 webView.reload();
                 Toast.makeText(this, "已关闭汉化，正在刷新原版页面", Toast.LENGTH_SHORT).show();
             }
@@ -180,71 +267,136 @@ public class MainActivity extends Activity {
         });
         topBar.addView(zhToggleBtn, makeToolbarMargin());
 
-        Button refreshBtn = makeToolbarPill("刷新", textPrimary, bgLight);
+        Button refreshBtn = makeToolbarPill("刷新", textPrimary, bgMain);
         refreshBtn.setOnClickListener(v -> {
             settingsPanel.setVisibility(View.GONE);
             webView.reload();
         });
         topBar.addView(refreshBtn, makeToolbarMargin());
 
-        Button settingsBtn = makeToolbarPill("设置", textPrimary, bgLight);
+        Button settingsBtn = makeToolbarPill("设置", textPrimary, bgMain);
         settingsBtn.setOnClickListener(v -> {
             boolean showing = settingsPanel.getVisibility() == View.VISIBLE;
             settingsPanel.setVisibility(showing ? View.GONE : View.VISIBLE);
             if (!showing) {
                 urlInput.setText(getSavedUrl());
+                bookmark1Input.setText(prefs.getString(KEY_BOOKMARK_1, ""));
+                bookmark2Input.setText(prefs.getString(KEY_BOOKMARK_2, ""));
                 updateUrlInput.setText(getSavedUpdateUrl());
+                promptsInput.setText(getQuickPromptsRaw());
             }
         });
         topBar.addView(settingsBtn, makeToolbarMargin());
 
-        root.addView(topBar, new LinearLayout.LayoutParams(
+        rootLayout.addView(topBar, new LinearLayout.LayoutParams(
                 LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT));
 
-        // Subtle divider
-        View divider = new View(this);
-        divider.setBackgroundColor(borderLight);
-        root.addView(divider, new LinearLayout.LayoutParams(
+        topDivider = new View(this);
+        topDivider.setBackgroundColor(border);
+        rootLayout.addView(topDivider, new LinearLayout.LayoutParams(
                 LinearLayout.LayoutParams.MATCH_PARENT, dp(1)));
+
+        // Quick Prompt Bar
+        quickBarScroll = new HorizontalScrollView(this);
+        quickBarScroll.setHorizontalScrollBarEnabled(false);
+        quickBarScroll.setBackgroundColor(surface);
+        quickBarScroll.setPadding(dp(8), dp(6), dp(8), dp(6));
+        quickBarRow = new LinearLayout(this);
+        quickBarRow.setOrientation(LinearLayout.HORIZONTAL);
+        quickBarScroll.addView(quickBarRow);
+        rebuildQuickPromptChips(textPrimary, bgMain, border);
+        quickBarScroll.setVisibility(prefs.getBoolean(KEY_QUICK_BAR_VISIBLE, true) ? View.VISIBLE : View.GONE);
+        rootLayout.addView(quickBarScroll, new LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT));
 
         // Progress bar
         progressBar = new ProgressBar(this, null, android.R.attr.progressBarStyleHorizontal);
         progressBar.setMax(100);
         progressBar.setVisibility(View.GONE);
-        root.addView(progressBar, new LinearLayout.LayoutParams(
+        rootLayout.addView(progressBar, new LinearLayout.LayoutParams(
                 LinearLayout.LayoutParams.MATCH_PARENT, dp(3)));
 
-        // Content container (WebView + Settings overlay)
+        // Content container (WebView + Floating Exit Fullscreen + Settings overlay)
         FrameLayout contentFrame = new FrameLayout(this);
 
         webView = new WebView(this);
-        webView.setBackgroundColor(surfaceWhite);
+        webView.setBackgroundColor(surface);
         configureWebView(webView);
         contentFrame.addView(webView, new FrameLayout.LayoutParams(
                 FrameLayout.LayoutParams.MATCH_PARENT, FrameLayout.LayoutParams.MATCH_PARENT));
 
-        settingsPanel = buildSettingsPanel(bgLight, surfaceWhite, borderLight, accentBlue, textPrimary, textSecondary);
+        exitFullscreenBtn = makeToolbarPill("展开顶栏", Color.WHITE, Color.parseColor("#AA2563EB"));
+        exitFullscreenBtn.setVisibility(View.GONE);
+        exitFullscreenBtn.setOnClickListener(v -> setFullscreenMode(false));
+        FrameLayout.LayoutParams fsLp = new FrameLayout.LayoutParams(
+                FrameLayout.LayoutParams.WRAP_CONTENT, FrameLayout.LayoutParams.WRAP_CONTENT);
+        fsLp.gravity = Gravity.TOP | Gravity.END;
+        fsLp.topMargin = dp(10);
+        fsLp.rightMargin = dp(10);
+        contentFrame.addView(exitFullscreenBtn, fsLp);
+
+        settingsPanel = buildSettingsPanel(bgMain, surface, border, accentBlue, accentSoft, textPrimary, textSecondary);
         settingsPanel.setVisibility(View.GONE);
         contentFrame.addView(settingsPanel, new FrameLayout.LayoutParams(
                 FrameLayout.LayoutParams.MATCH_PARENT, FrameLayout.LayoutParams.MATCH_PARENT));
 
-        root.addView(contentFrame, new LinearLayout.LayoutParams(
+        rootLayout.addView(contentFrame, new LinearLayout.LayoutParams(
                 LinearLayout.LayoutParams.MATCH_PARENT, 0, 1f));
 
-        return root;
+        return rootLayout;
+    }
+
+    private void rebuildQuickPromptChips(int textColor, int bgColor, int borderColor) {
+        quickBarRow.removeAllViews();
+        String[] items = getQuickPromptsRaw().split("[,，\\n]");
+        for (String raw : items) {
+            String p = raw.trim();
+            if (p.isEmpty()) continue;
+            Button chip = new Button(this);
+            chip.setText(p);
+            chip.setTextColor(textColor);
+            chip.setTextSize(TypedValue.COMPLEX_UNIT_SP, 12);
+            chip.setAllCaps(false);
+            chip.setMinWidth(0);
+            chip.setMinimumWidth(0);
+            chip.setMinHeight(0);
+            chip.setMinimumHeight(0);
+            chip.setPadding(dp(10), dp(5), dp(10), dp(5));
+            GradientDrawable bg = new GradientDrawable();
+            bg.setColor(bgColor);
+            bg.setCornerRadius(dp(14));
+            bg.setStroke(dp(1), borderColor);
+            chip.setBackground(bg);
+            chip.setOnClickListener(v -> {
+                String json = "{\"type\":\"AG_INJECT_PROMPT\",\"text\":" + JSONObject.quote(p) + "}";
+                broadcastMessage(json);
+            });
+            LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(
+                    LinearLayout.LayoutParams.WRAP_CONTENT, LinearLayout.LayoutParams.WRAP_CONTENT);
+            lp.rightMargin = dp(6);
+            quickBarRow.addView(chip, lp);
+        }
+    }
+
+    private void setFullscreenMode(boolean fs) {
+        isFullscreen = fs;
+        topBar.setVisibility(fs ? View.GONE : View.VISIBLE);
+        topDivider.setVisibility(fs ? View.GONE : View.VISIBLE);
+        quickBarScroll.setVisibility((!fs && prefs.getBoolean(KEY_QUICK_BAR_VISIBLE, true)) ? View.VISIBLE : View.GONE);
+        exitFullscreenBtn.setVisibility(fs ? View.VISIBLE : View.GONE);
     }
 
     private Button makeToolbarPill(String text, int textColor, int bgColor) {
         Button btn = new Button(this);
         btn.setText(text);
         btn.setTextColor(textColor);
-        btn.setTextSize(TypedValue.COMPLEX_UNIT_SP, 12);
+        btn.setTextSize(TypedValue.COMPLEX_UNIT_SP, 11.5f);
         btn.setAllCaps(false);
         btn.setMinWidth(0);
         btn.setMinimumWidth(0);
         btn.setMinHeight(0);
         btn.setMinimumHeight(0);
-        btn.setPadding(dp(10), dp(6), dp(10), dp(6));
+        btn.setPadding(dp(8), dp(5), dp(8), dp(5));
         GradientDrawable bg = new GradientDrawable();
         bg.setColor(bgColor);
         bg.setCornerRadius(dp(8));
@@ -255,182 +407,252 @@ public class MainActivity extends Activity {
     private LinearLayout.LayoutParams makeToolbarMargin() {
         LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(
                 LinearLayout.LayoutParams.WRAP_CONTENT, LinearLayout.LayoutParams.WRAP_CONTENT);
-        lp.leftMargin = dp(6);
+        lp.leftMargin = dp(5);
         return lp;
     }
 
     private ScrollView buildSettingsPanel(
-            int bgLight, int surfaceWhite, int borderLight,
-            int accentBlue, int textPrimary, int textSecondary) {
+            int bgMain, int surface, int border,
+            int accentBlue, int accentSoft, int textPrimary, int textSecondary) {
 
         ScrollView scroll = new ScrollView(this);
-        scroll.setBackgroundColor(bgLight);
+        scroll.setBackgroundColor(bgMain);
         scroll.setFillViewport(true);
 
         LinearLayout container = new LinearLayout(this);
         container.setOrientation(LinearLayout.VERTICAL);
-        container.setPadding(dp(20), dp(20), dp(20), dp(28));
+        container.setPadding(dp(18), dp(18), dp(18), dp(28));
         scroll.addView(container);
 
-        // Card 1: Remote settings
-        LinearLayout card = makeCard(surfaceWhite, borderLight);
+        // Card 1: Remote & Bookmarks
+        LinearLayout card1 = makeCard(surface, border);
+        card1.addView(makeSectionTitle("远程地址与多设备书签", textPrimary));
 
-        TextView heading = new TextView(this);
-        heading.setText("远程控制台设置");
-        heading.setTextColor(textPrimary);
-        heading.setTextSize(TypedValue.COMPLEX_UNIT_SP, 17);
-        heading.setTypeface(Typeface.DEFAULT_BOLD);
-        card.addView(heading);
-
-        TextView urlLabel = new TextView(this);
-        urlLabel.setText("远程地址");
-        urlLabel.setTextColor(textSecondary);
-        urlLabel.setTextSize(TypedValue.COMPLEX_UNIT_SP, 13);
-        LinearLayout.LayoutParams lblLp = new LinearLayout.LayoutParams(
-                LinearLayout.LayoutParams.WRAP_CONTENT, LinearLayout.LayoutParams.WRAP_CONTENT);
-        lblLp.topMargin = dp(14);
-        card.addView(urlLabel, lblLp);
-
-        urlInput = makeInput(getSavedUrl(), DEFAULT_URL, bgLight, borderLight, textPrimary, textSecondary);
-        LinearLayout.LayoutParams inLp = new LinearLayout.LayoutParams(
-                LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT);
-        inLp.topMargin = dp(6);
-        inLp.bottomMargin = dp(14);
-        card.addView(urlInput, inLp);
-
-        // Light preference switch
-        LinearLayout lightRow = new LinearLayout(this);
-        lightRow.setOrientation(LinearLayout.HORIZONTAL);
-        lightRow.setGravity(Gravity.CENTER_VERTICAL);
-        TextView lightLabel = new TextView(this);
-        lightLabel.setText("强制网页浅色偏好（Light）");
-        lightLabel.setTextColor(textPrimary);
-        lightLabel.setTextSize(TypedValue.COMPLEX_UNIT_SP, 14);
-        lightRow.addView(lightLabel, new LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f));
-
-        Switch lightSwitch = new Switch(this);
-        lightSwitch.setChecked(isLightPrefEnabled());
-        lightSwitch.setOnCheckedChangeListener((b, checked) -> {
-            prefs.edit().putBoolean(KEY_LIGHT_PREF, checked).apply();
-            if (checked) injectLightPreference();
-        });
-        lightRow.addView(lightSwitch);
-        card.addView(lightRow);
-
-        Button saveBtn = makeSolidButton("保存并打开远程控制台", Color.WHITE, accentBlue);
-        saveBtn.setOnClickListener(v -> {
-            String url = saveCurrentUrl();
-            saveCurrentUpdateUrl();
-            settingsPanel.setVisibility(View.GONE);
-            loadTargetUrl(url);
-        });
-        card.addView(saveBtn, makeTopMargin(16));
-
-        Button chromeBtn = makeSolidButton("用 Chrome 浅色标签打开（登录受限时备用）", accentBlue, Color.parseColor("#EFF6FF"));
-        chromeBtn.setOnClickListener(v -> openInLightChromeTab(saveCurrentUrl()));
-        card.addView(chromeBtn, makeTopMargin(10));
-
-        Button resetBtn = makeOutlineButton("恢复官方默认地址", textSecondary, borderLight);
-        resetBtn.setOnClickListener(v -> {
+        LinearLayout bmRow = new LinearLayout(this);
+        bmRow.setOrientation(LinearLayout.HORIZONTAL);
+        Button bmOfficial = makeToolbarPill("官方 Remote", accentBlue, accentSoft);
+        bmOfficial.setOnClickListener(v -> {
             urlInput.setText(DEFAULT_URL);
             prefs.edit().putString(KEY_URL, DEFAULT_URL).apply();
-            Toast.makeText(this, "已恢复为 " + DEFAULT_URL, Toast.LENGTH_SHORT).show();
+            settingsPanel.setVisibility(View.GONE);
+            loadTargetUrl(DEFAULT_URL);
         });
-        card.addView(resetBtn, makeTopMargin(10));
+        bmRow.addView(bmOfficial);
 
-        Button batteryBtn = makeOutlineButton("关闭系统省电限制（防止切后台断连）", accentBlue, borderLight);
+        Button bm1Btn = makeToolbarPill("书签 1", textPrimary, bgMain);
+        bm1Btn.setOnClickListener(v -> {
+            String u = bookmark1Input.getText().toString().trim();
+            if (u.isEmpty()) {
+                Toast.makeText(this, "请先在下方填写书签 1 地址", Toast.LENGTH_SHORT).show();
+                return;
+            }
+            urlInput.setText(u);
+            saveAllSettings();
+            settingsPanel.setVisibility(View.GONE);
+            loadTargetUrl(normalizeUrl(u));
+        });
+        bmRow.addView(bm1Btn, makeToolbarMargin());
+
+        Button bm2Btn = makeToolbarPill("书签 2", textPrimary, bgMain);
+        bm2Btn.setOnClickListener(v -> {
+            String u = bookmark2Input.getText().toString().trim();
+            if (u.isEmpty()) {
+                Toast.makeText(this, "请先在下方填写书签 2 地址", Toast.LENGTH_SHORT).show();
+                return;
+            }
+            urlInput.setText(u);
+            saveAllSettings();
+            settingsPanel.setVisibility(View.GONE);
+            loadTargetUrl(normalizeUrl(u));
+        });
+        bmRow.addView(bm2Btn, makeToolbarMargin());
+        card1.addView(bmRow, makeTopMargin(10));
+
+        card1.addView(makeLabel("当前远程地址", textSecondary), makeTopMargin(12));
+        urlInput = makeInput(getSavedUrl(), DEFAULT_URL, bgMain, border, textPrimary, textSecondary);
+        card1.addView(urlInput, makeTopMargin(4));
+
+        card1.addView(makeLabel("书签 1（例如局域网/自建桥接地址）", textSecondary), makeTopMargin(10));
+        bookmark1Input = makeInput(prefs.getString(KEY_BOOKMARK_1, ""), "http://192.168.3.83:3000", bgMain, border, textPrimary, textSecondary);
+        card1.addView(bookmark1Input, makeTopMargin(4));
+
+        card1.addView(makeLabel("书签 2（备用远程地址）", textSecondary), makeTopMargin(10));
+        bookmark2Input = makeInput(prefs.getString(KEY_BOOKMARK_2, ""), "https://...", bgMain, border, textPrimary, textSecondary);
+        card1.addView(bookmark2Input, makeTopMargin(4));
+
+        Button saveOpenBtn = makeSolidButton("保存并打开当前地址", Color.WHITE, accentBlue);
+        saveOpenBtn.setOnClickListener(v -> {
+            saveAllSettings();
+            settingsPanel.setVisibility(View.GONE);
+            loadTargetUrl(getSavedUrl());
+        });
+        card1.addView(saveOpenBtn, makeTopMargin(14));
+
+        Button chromeBtn = makeSolidButton("用 Chrome 标签打开（登录受限时备用）", accentBlue, accentSoft);
+        chromeBtn.setOnClickListener(v -> openInChromeTab(normalizeUrl(urlInput.getText().toString())));
+        card1.addView(chromeBtn, makeTopMargin(8));
+
+        container.addView(card1, new LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT));
+
+        // Card 2: Display, Alerts & Quick Prompts
+        LinearLayout card2 = makeCard(surface, border);
+        card2.addView(makeSectionTitle("外观、提醒与阅读优化", textPrimary));
+
+        card2.addView(makeLabel("主题模式（切换后立即生效）", textSecondary), makeTopMargin(10));
+        LinearLayout themeRow = new LinearLayout(this);
+        themeRow.setOrientation(LinearLayout.HORIZONTAL);
+        String curTheme = getThemeMode();
+        String[][] themes = {{"light", "浅色"}, {"dark", "深色"}, {"system", "跟随系统"}};
+        for (String[] t : themes) {
+            boolean active = t[0].equals(curTheme);
+            Button tb = makeToolbarPill(t[1], active ? Color.WHITE : textPrimary, active ? accentBlue : bgMain);
+            tb.setOnClickListener(v -> {
+                prefs.edit().putString(KEY_THEME_MODE, t[0]).apply();
+                broadcastMessage("{\"type\":\"AG_THEME_SET\",\"mode\":\"" + t[0] + "\"}");
+                Toast.makeText(this, "已切换为" + t[1] + "主题", Toast.LENGTH_SHORT).show();
+                recreate();
+            });
+            themeRow.addView(tb, makeToolbarMargin());
+        }
+        card2.addView(themeRow, makeTopMargin(6));
+
+        card2.addView(makeLabel("页面与代码字号缩放", textSecondary), makeTopMargin(12));
+        LinearLayout zoomRow = new LinearLayout(this);
+        zoomRow.setOrientation(LinearLayout.HORIZONTAL);
+        int curZoom = getTextZoom();
+        int[] zooms = {85, 95, 100, 110};
+        for (int z : zooms) {
+            boolean active = (z == curZoom);
+            Button zb = makeToolbarPill(z + "%", active ? Color.WHITE : textPrimary, active ? accentBlue : bgMain);
+            zb.setOnClickListener(v -> {
+                prefs.edit().putInt(KEY_TEXT_ZOOM, z).apply();
+                if (webView != null) webView.getSettings().setTextZoom(z);
+                Toast.makeText(this, "字号缩放已设为 " + z + "%", Toast.LENGTH_SHORT).show();
+            });
+            zoomRow.addView(zb, makeToolbarMargin());
+        }
+        card2.addView(zoomRow, makeTopMargin(6));
+
+        card2.addView(makeSwitchRow("任务完成 / 等待审批 通知+震动提醒", isNotifyEnabled(), textPrimary, checked -> {
+            prefs.edit().putBoolean(KEY_NOTIFY_ENABLED, checked).apply();
+            if (checked) requestNotificationPermissionIfNeeded();
+        }), makeTopMargin(12));
+
+        card2.addView(makeSwitchRow("挂机防息屏（屏幕常亮）", isKeepScreenOn(), textPrimary, checked -> {
+            prefs.edit().putBoolean(KEY_KEEP_SCREEN_ON, checked).apply();
+            applySystemBarsAndKeepAwake();
+            Toast.makeText(this, checked ? "已开启屏幕常亮" : "已关闭屏幕常亮", Toast.LENGTH_SHORT).show();
+        }), makeTopMargin(8));
+
+        card2.addView(makeLabel("自定义快捷指令（用逗号分隔）", textSecondary), makeTopMargin(12));
+        promptsInput = makeInput(getQuickPromptsRaw(), DEFAULT_PROMPTS, bgMain, border, textPrimary, textSecondary);
+        card2.addView(promptsInput, makeTopMargin(4));
+
+        Button savePromptsBtn = makeOutlineButton("应用快捷指令", accentBlue, border);
+        savePromptsBtn.setOnClickListener(v -> {
+            saveAllSettings();
+            rebuildQuickPromptChips(textPrimary, bgMain, border);
+            Toast.makeText(this, "快捷指令栏已更新", Toast.LENGTH_SHORT).show();
+        });
+        card2.addView(savePromptsBtn, makeTopMargin(8));
+
+        Button batteryBtn = makeOutlineButton("关闭系统省电限制（防止切后台断连）", textSecondary, border);
         batteryBtn.setOnClickListener(v -> {
             try {
                 startActivity(new Intent(Settings.ACTION_IGNORE_BATTERY_OPTIMIZATION_SETTINGS));
             } catch (Exception e) {
-                Toast.makeText(this, "请在手机系统设置中将本应用电池策略设为「无限制」", Toast.LENGTH_LONG).show();
+                Toast.makeText(this, "请在系统设置中将本应用电池策略设为「无限制」", Toast.LENGTH_LONG).show();
             }
         });
-        card.addView(batteryBtn, makeTopMargin(10));
+        card2.addView(batteryBtn, makeTopMargin(8));
 
-        container.addView(card, new LinearLayout.LayoutParams(
-                LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT));
+        container.addView(card2, makeTopMargin(14));
 
-        // Card 2: Auto-Update settings
-        LinearLayout updateCard = makeCard(surfaceWhite, borderLight);
+        // Card 3: Auto-Update & Hot Dictionary
+        LinearLayout card3 = makeCard(surface, border);
+        card3.addView(makeSectionTitle("自动升级与词典热更新", textPrimary));
 
-        TextView updateHeading = new TextView(this);
-        updateHeading.setText("应用自动升级");
-        updateHeading.setTextColor(textPrimary);
-        updateHeading.setTextSize(TypedValue.COMPLEX_UNIT_SP, 16);
-        updateHeading.setTypeface(Typeface.DEFAULT_BOLD);
-        updateCard.addView(updateHeading);
+        card3.addView(makeLabel(
+                "当前版本：v" + AppUpdater.getCurrentVersionName(this)
+                        + " (build " + AppUpdater.getCurrentVersionCode(this) + ")",
+                textSecondary), makeTopMargin(4));
 
-        TextView verText = new TextView(this);
-        verText.setText("当前版本：v" + AppUpdater.getCurrentVersionName(this)
-                + " (build " + AppUpdater.getCurrentVersionCode(this) + ")");
-        verText.setTextColor(textSecondary);
-        verText.setTextSize(TypedValue.COMPLEX_UNIT_SP, 13);
-        updateCard.addView(verText, makeTopMargin(4));
+        card3.addView(makeLabel("APK 更新源地址（GitHub Releases API 或 update.json）", textSecondary), makeTopMargin(10));
+        updateUrlInput = makeInput(getSavedUpdateUrl(), DEFAULT_UPDATE_URL, bgMain, border, textPrimary, textSecondary);
+        card3.addView(updateUrlInput, makeTopMargin(4));
 
-        TextView feedLabel = new TextView(this);
-        feedLabel.setText("更新源地址（支持 update.json 或 GitHub Releases API）");
-        feedLabel.setTextColor(textSecondary);
-        feedLabel.setTextSize(TypedValue.COMPLEX_UNIT_SP, 12.5f);
-        updateCard.addView(feedLabel, makeTopMargin(12));
+        card3.addView(makeSwitchRow("启动时自动检查 APK 更新", isAutoCheckUpdateEnabled(), textPrimary, checked ->
+                prefs.edit().putBoolean(KEY_AUTO_CHECK_UPDATE, checked).apply()), makeTopMargin(10));
 
-        updateUrlInput = makeInput(
-                getSavedUpdateUrl(),
-                "例如 http://电脑IP:8765/update.json",
-                bgLight, borderLight, textPrimary, textSecondary);
-        updateCard.addView(updateUrlInput, makeTopMargin(6));
-
-        LinearLayout autoRow = new LinearLayout(this);
-        autoRow.setOrientation(LinearLayout.HORIZONTAL);
-        autoRow.setGravity(Gravity.CENTER_VERTICAL);
-        TextView autoLabel = new TextView(this);
-        autoLabel.setText("启动时自动检查更新");
-        autoLabel.setTextColor(textPrimary);
-        autoLabel.setTextSize(TypedValue.COMPLEX_UNIT_SP, 14);
-        autoRow.addView(autoLabel, new LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f));
-
-        Switch autoSwitch = new Switch(this);
-        autoSwitch.setChecked(isAutoCheckUpdateEnabled());
-        autoSwitch.setOnCheckedChangeListener((b, checked) ->
-                prefs.edit().putBoolean(KEY_AUTO_CHECK_UPDATE, checked).apply());
-        autoRow.addView(autoSwitch);
-        updateCard.addView(autoRow, makeTopMargin(12));
-
-        Button checkUpdateBtn = makeSolidButton("立即检查更新", Color.WHITE, Color.parseColor("#0F766E"));
+        Button checkUpdateBtn = makeSolidButton("立即检查 APK 更新", Color.WHITE, Color.parseColor("#0F766E"));
         checkUpdateBtn.setOnClickListener(v -> {
-            String feed = saveCurrentUpdateUrl();
-            AppUpdater.checkForUpdate(this, feed, false);
+            saveAllSettings();
+            AppUpdater.checkForUpdate(this, getSavedUpdateUrl(), false);
         });
-        updateCard.addView(checkUpdateBtn, makeTopMargin(14));
+        card3.addView(checkUpdateBtn, makeTopMargin(12));
 
-        container.addView(updateCard, makeTopMargin(14));
+        Button hotDictBtn = makeOutlineButton("在线热更新汉化词典（免重装 APK）", accentBlue, border);
+        hotDictBtn.setOnClickListener(v -> hotUpdateZhScript(false));
+        card3.addView(hotDictBtn, makeTopMargin(8));
 
-        // Close button
-        Button closeBtn = makeSolidButton("返回页面", textPrimary, surfaceWhite);
+        container.addView(card3, makeTopMargin(14));
+
+        Button closeBtn = makeSolidButton("返回远程控制台", textPrimary, surface);
         closeBtn.setOnClickListener(v -> {
-            saveCurrentUpdateUrl();
+            saveAllSettings();
             settingsPanel.setVisibility(View.GONE);
         });
         container.addView(closeBtn, makeTopMargin(14));
 
-        TextView tips = new TextView(this);
-        tips.setText("更新源配置说明：\n• 局域网/Tailscale 更新：在电脑端运行 serve_update.ps1，把显示的 http://IP:8765/update.json 填入上方即可一键升级。\n• GitHub 自动更新：也可直接填 https://api.github.com/repos/用户名/仓库名/releases/latest。");
-        tips.setTextColor(textSecondary);
-        tips.setTextSize(TypedValue.COMPLEX_UNIT_SP, 12);
-        tips.setLineSpacing(dp(4), 1f);
-        container.addView(tips, makeTopMargin(14));
-
         return scroll;
     }
 
-    private LinearLayout makeCard(int surfaceWhite, int borderLight) {
+    private interface BoolCallback {
+        void onChange(boolean checked);
+    }
+
+    private LinearLayout makeSwitchRow(String label, boolean checked, int textColor, BoolCallback cb) {
+        LinearLayout row = new LinearLayout(this);
+        row.setOrientation(LinearLayout.HORIZONTAL);
+        row.setGravity(Gravity.CENTER_VERTICAL);
+        TextView tv = new TextView(this);
+        tv.setText(label);
+        tv.setTextColor(textColor);
+        tv.setTextSize(TypedValue.COMPLEX_UNIT_SP, 13.5f);
+        row.addView(tv, new LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f));
+        Switch sw = new Switch(this);
+        sw.setChecked(checked);
+        sw.setOnCheckedChangeListener((b, c) -> cb.onChange(c));
+        row.addView(sw);
+        return row;
+    }
+
+    private TextView makeSectionTitle(String text, int color) {
+        TextView tv = new TextView(this);
+        tv.setText(text);
+        tv.setTextColor(color);
+        tv.setTextSize(TypedValue.COMPLEX_UNIT_SP, 16);
+        tv.setTypeface(Typeface.DEFAULT_BOLD);
+        return tv;
+    }
+
+    private TextView makeLabel(String text, int color) {
+        TextView tv = new TextView(this);
+        tv.setText(text);
+        tv.setTextColor(color);
+        tv.setTextSize(TypedValue.COMPLEX_UNIT_SP, 12.5f);
+        return tv;
+    }
+
+    private LinearLayout makeCard(int surface, int border) {
         LinearLayout card = new LinearLayout(this);
         card.setOrientation(LinearLayout.VERTICAL);
-        card.setPadding(dp(18), dp(18), dp(18), dp(18));
+        card.setPadding(dp(16), dp(16), dp(16), dp(16));
         GradientDrawable cardBg = new GradientDrawable();
-        cardBg.setColor(surfaceWhite);
+        cardBg.setColor(surface);
         cardBg.setCornerRadius(dp(16));
-        cardBg.setStroke(dp(1), borderLight);
+        cardBg.setStroke(dp(1), border);
         card.setBackground(cardBg);
         return card;
     }
@@ -441,10 +663,10 @@ public class MainActivity extends Activity {
         et.setHint(hint);
         et.setTextColor(textColor);
         et.setHintTextColor(hintColor);
-        et.setTextSize(TypedValue.COMPLEX_UNIT_SP, 13.5f);
+        et.setTextSize(TypedValue.COMPLEX_UNIT_SP, 13);
         et.setInputType(InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_VARIATION_URI);
         et.setSingleLine(true);
-        et.setPadding(dp(12), dp(11), dp(12), dp(11));
+        et.setPadding(dp(11), dp(10), dp(11), dp(10));
         GradientDrawable bg = new GradientDrawable();
         bg.setColor(bgColor);
         bg.setCornerRadius(dp(10));
@@ -457,14 +679,14 @@ public class MainActivity extends Activity {
         Button btn = new Button(this);
         btn.setText(text);
         btn.setTextColor(textColor);
-        btn.setTextSize(TypedValue.COMPLEX_UNIT_SP, 14);
+        btn.setTextSize(TypedValue.COMPLEX_UNIT_SP, 13.5f);
         btn.setTypeface(Typeface.DEFAULT_BOLD);
         btn.setAllCaps(false);
         GradientDrawable bg = new GradientDrawable();
         bg.setColor(bgColor);
         bg.setCornerRadius(dp(12));
         btn.setBackground(bg);
-        btn.setPadding(dp(14), dp(11), dp(14), dp(11));
+        btn.setPadding(dp(14), dp(10), dp(14), dp(10));
         return btn;
     }
 
@@ -479,7 +701,7 @@ public class MainActivity extends Activity {
         bg.setCornerRadius(dp(12));
         bg.setStroke(dp(1), borderColor);
         btn.setBackground(bg);
-        btn.setPadding(dp(14), dp(10), dp(14), dp(10));
+        btn.setPadding(dp(14), dp(9), dp(14), dp(9));
         return btn;
     }
 
@@ -490,7 +712,7 @@ public class MainActivity extends Activity {
         return lp;
     }
 
-    @SuppressLint("SetJavaScriptEnabled")
+    @SuppressLint({"SetJavaScriptEnabled", "AddJavascriptInterface"})
     private void configureWebView(WebView wv) {
         WebSettings s = wv.getSettings();
         s.setJavaScriptEnabled(true);
@@ -503,7 +725,10 @@ public class MainActivity extends Activity {
         s.setBuiltInZoomControls(true);
         s.setDisplayZoomControls(false);
         s.setJavaScriptCanOpenWindowsAutomatically(true);
+        s.setTextZoom(getTextZoom());
         s.setUserAgentString(CHROME_MOBILE_UA);
+
+        wv.addJavascriptInterface(new AndroidBridge(), "AndroidBridge");
 
         CookieManager cm = CookieManager.getInstance();
         cm.setAcceptCookie(true);
@@ -537,6 +762,7 @@ public class MainActivity extends Activity {
                 progressBar.setVisibility(View.GONE);
                 CookieManager.getInstance().flush();
                 injectPatches(false);
+                broadcastMessage("{\"type\":\"AG_THEME_SET\",\"mode\":\"" + getThemeMode() + "\"}");
                 view.postDelayed(() -> injectPatches(false), 1200);
                 view.postDelayed(() -> injectPatches(false), 3000);
             }
@@ -571,6 +797,86 @@ public class MainActivity extends Activity {
         });
     }
 
+    public class AndroidBridge {
+        @JavascriptInterface
+        public void notify(String title, String body) {
+            runOnUiThread(() -> showLocalAlert(title, body));
+        }
+
+        @JavascriptInterface
+        public void toast(String text) {
+            runOnUiThread(() -> Toast.makeText(MainActivity.this, text, Toast.LENGTH_SHORT).show());
+        }
+    }
+
+    private void createNotificationChannel() {
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+            NotificationChannel ch = new NotificationChannel(
+                    NOTIFY_CHANNEL_ID, "反重力任务与审批提醒", NotificationManager.IMPORTANCE_HIGH);
+            ch.enableVibration(true);
+            NotificationManager nm = (NotificationManager) getSystemService(Context.NOTIFICATION_SERVICE);
+            if (nm != null) nm.createNotificationChannel(ch);
+        }
+    }
+
+    private void requestNotificationPermissionIfNeeded() {
+        if (Build.VERSION.SDK_INT >= 33) {
+            if (checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED) {
+                requestPermissions(new String[]{Manifest.permission.POST_NOTIFICATIONS}, NOTIFY_PERM_REQUEST);
+            }
+        }
+    }
+
+    @SuppressWarnings("deprecation")
+    private void showLocalAlert(String title, String body) {
+        if (!isNotifyEnabled()) return;
+        long now = System.currentTimeMillis();
+        if (now - lastNotifyMs < 8000) return;
+        lastNotifyMs = now;
+
+        try {
+            Vibrator vib = (Vibrator) getSystemService(Context.VIBRATOR_SERVICE);
+            if (vib != null && vib.hasVibrator()) {
+                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+                    vib.vibrate(VibrationEffect.createOneShot(180, VibrationEffect.DEFAULT_AMPLITUDE));
+                } else {
+                    vib.vibrate(180);
+                }
+            }
+        } catch (Exception ignored) {
+        }
+
+        try {
+            Intent intent = new Intent(this, MainActivity.class);
+            intent.addFlags(Intent.FLAG_ACTIVITY_SINGLE_TOP | Intent.FLAG_ACTIVITY_CLEAR_TOP);
+            int flags = PendingIntent.FLAG_UPDATE_CURRENT | PendingIntent.FLAG_IMMUTABLE;
+            PendingIntent pi = PendingIntent.getActivity(this, 0, intent, flags);
+
+            Notification.Builder builder = (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O)
+                    ? new Notification.Builder(this, NOTIFY_CHANNEL_ID)
+                    : new Notification.Builder(this);
+            Notification notif = builder
+                    .setContentTitle(title)
+                    .setContentText(body)
+                    .setSmallIcon(android.R.drawable.ic_dialog_info)
+                    .setAutoCancel(true)
+                    .setContentIntent(pi)
+                    .build();
+            NotificationManager nm = (NotificationManager) getSystemService(Context.NOTIFICATION_SERVICE);
+            if (nm != null) nm.notify((int) (now % 10000), notif);
+        } catch (Exception ignored) {
+        }
+    }
+
+    private void broadcastMessage(String jsonPayload) {
+        if (webView == null) return;
+        String js = "(function(){var p=" + jsonPayload + ";" +
+                "try{window.postMessage(p,'*');}catch(e){}" +
+                "if(window.__agBroadcast)window.__agBroadcast(p);" +
+                "})();";
+        webView.evaluateJavascript(js, null);
+    }
+
     private void loadTargetUrl(String url) {
         Map<String, String> headers = new HashMap<>();
         headers.put("Accept-Language", "zh-CN,zh;q=0.9,en;q=0.5");
@@ -596,9 +902,6 @@ public class MainActivity extends Activity {
     }
 
     private void injectPatches(boolean showToast) {
-        if (isLightPrefEnabled()) {
-            injectLightPreference();
-        }
         if (isZhEnabled() && zhPatchScript != null && !zhPatchScript.isEmpty()) {
             String js = zhPatchScript + "\n(window.__agApplyZh ? window.__agApplyZh() : 'ready');";
             webView.evaluateJavascript(js, value -> {
@@ -607,6 +910,91 @@ public class MainActivity extends Activity {
                     Toast.makeText(this, "全框架注入=" + docStart + " | " + value, Toast.LENGTH_LONG).show();
                 }
             });
+        }
+    }
+
+    private void hotUpdateZhScript(boolean silent) {
+        if (!silent) {
+            Toast.makeText(this, "正在从 GitHub 拉取最新汉化词典...", Toast.LENGTH_SHORT).show();
+        }
+        new Thread(() -> {
+            try {
+                HttpURLConnection conn = (HttpURLConnection) new URL(HOT_ZH_URL).openConnection();
+                conn.setConnectTimeout(10000);
+                conn.setReadTimeout(15000);
+                conn.setRequestProperty("User-Agent", "AntigravityRemote-HotDict/1.4");
+                if (conn.getResponseCode() != 200) {
+                    throw new Exception("HTTP " + conn.getResponseCode());
+                }
+                StringBuilder sb = new StringBuilder();
+                try (BufferedReader br = new BufferedReader(
+                        new InputStreamReader(conn.getInputStream(), StandardCharsets.UTF_8))) {
+                    String line;
+                    while ((line = br.readLine()) != null) {
+                        sb.append(line).append('\n');
+                    }
+                }
+                String script = sb.toString();
+                if (script.length() < 500 || !script.contains("RAW_DICT")) {
+                    throw new Exception("词典内容校验失败");
+                }
+                File hotFile = new File(getFilesDir(), "zh_patch_hot.js");
+                try (FileOutputStream fos = new FileOutputStream(hotFile)) {
+                    fos.write(script.getBytes(StandardCharsets.UTF_8));
+                }
+                zhPatchScript = script;
+                runOnUiThread(() -> {
+                    syncDocumentStartScript();
+                    if (!silent) {
+                        Toast.makeText(this, "汉化词典热更新成功，正在刷新页面", Toast.LENGTH_SHORT).show();
+                        if (webView != null) webView.reload();
+                    }
+                });
+            } catch (Exception e) {
+                if (!silent) {
+                    runOnUiThread(() ->
+                            Toast.makeText(this, "词典热更新失败: " + e.getMessage(), Toast.LENGTH_LONG).show());
+                }
+            }
+        }).start();
+    }
+
+    private String loadBestZhScript() {
+        try {
+            File hotFile = new File(getFilesDir(), "zh_patch_hot.js");
+            if (hotFile.exists() && hotFile.length() > 500) {
+                StringBuilder sb = new StringBuilder();
+                try (BufferedReader br = new BufferedReader(
+                        new InputStreamReader(new FileInputStream(hotFile), StandardCharsets.UTF_8))) {
+                    String line;
+                    while ((line = br.readLine()) != null) {
+                        sb.append(line).append('\n');
+                    }
+                }
+                if (sb.length() > 500) return sb.toString();
+            }
+        } catch (Exception ignored) {
+        }
+        return loadAssetText("zh_patch.js");
+    }
+
+    private void openInChromeTab(String url) {
+        try {
+            boolean dark = isEffectiveDark();
+            int color = dark ? Color.parseColor("#0F172A") : Color.WHITE;
+            CustomTabColorSchemeParams params = new CustomTabColorSchemeParams.Builder()
+                    .setToolbarColor(color)
+                    .setNavigationBarColor(color)
+                    .build();
+            CustomTabsIntent customTabsIntent = new CustomTabsIntent.Builder()
+                    .setDefaultColorSchemeParams(params)
+                    .setColorScheme(dark ? CustomTabsIntent.COLOR_SCHEME_DARK : CustomTabsIntent.COLOR_SCHEME_LIGHT)
+                    .setShowTitle(true)
+                    .setUrlBarHidingEnabled(true)
+                    .build();
+            customTabsIntent.launchUrl(this, Uri.parse(url));
+        } catch (ActivityNotFoundException e) {
+            startActivity(new Intent(Intent.ACTION_VIEW, Uri.parse(url)));
         }
     }
 
@@ -666,43 +1054,6 @@ public class MainActivity extends Activity {
         }
     }
 
-    private void injectLightPreference() {
-        String lightJs =
-                "(function(){" +
-                "  try {" +
-                "    document.documentElement.style.colorScheme = 'light';" +
-                "    if (document.documentElement.classList.contains('dark')) {" +
-                "      document.documentElement.classList.remove('dark');" +
-                "      document.documentElement.classList.add('light');" +
-                "    }" +
-                "    if (document.documentElement.getAttribute('data-theme') === 'dark') {" +
-                "      document.documentElement.setAttribute('data-theme', 'light');" +
-                "    }" +
-                "  } catch(e) {}" +
-                "})();";
-        webView.evaluateJavascript(lightJs, null);
-    }
-
-    private void openInLightChromeTab(String url) {
-        try {
-            CustomTabColorSchemeParams lightParams = new CustomTabColorSchemeParams.Builder()
-                    .setToolbarColor(Color.WHITE)
-                    .setNavigationBarColor(Color.WHITE)
-                    .build();
-
-            CustomTabsIntent customTabsIntent = new CustomTabsIntent.Builder()
-                    .setDefaultColorSchemeParams(lightParams)
-                    .setColorScheme(CustomTabsIntent.COLOR_SCHEME_LIGHT)
-                    .setShowTitle(true)
-                    .setUrlBarHidingEnabled(true)
-                    .build();
-
-            customTabsIntent.launchUrl(this, Uri.parse(url));
-        } catch (ActivityNotFoundException e) {
-            startActivity(new Intent(Intent.ACTION_VIEW, Uri.parse(url)));
-        }
-    }
-
     @Override
     protected void onActivityResult(int requestCode, int resultCode, Intent data) {
         super.onActivityResult(requestCode, resultCode, data);
@@ -716,7 +1067,12 @@ public class MainActivity extends Activity {
     @Override
     public void onBackPressed() {
         if (settingsPanel.getVisibility() == View.VISIBLE) {
+            saveAllSettings();
             settingsPanel.setVisibility(View.GONE);
+            return;
+        }
+        if (isFullscreen) {
+            setFullscreenMode(false);
             return;
         }
         if (webView != null && webView.canGoBack()) {
@@ -726,21 +1082,27 @@ public class MainActivity extends Activity {
         super.onBackPressed();
     }
 
+    private void saveAllSettings() {
+        SharedPreferences.Editor ed = prefs.edit();
+        ed.putString(KEY_URL, normalizeUrl(urlInput.getText().toString()));
+        ed.putString(KEY_BOOKMARK_1, bookmark1Input.getText().toString().trim());
+        ed.putString(KEY_BOOKMARK_2, bookmark2Input.getText().toString().trim());
+        ed.putString(KEY_UPDATE_URL, updateUrlInput.getText().toString().trim());
+        String pr = promptsInput.getText().toString().trim();
+        ed.putString(KEY_QUICK_PROMPTS, pr.isEmpty() ? DEFAULT_PROMPTS : pr);
+        ed.apply();
+    }
+
+    private String normalizeUrl(String raw) {
+        String s = raw == null ? "" : raw.trim();
+        if (s.isEmpty()) return DEFAULT_URL;
+        if (!s.startsWith("http://") && !s.startsWith("https://")) return "https://" + s;
+        return s;
+    }
+
     private String getSavedUrl() {
         String saved = prefs.getString(KEY_URL, DEFAULT_URL);
         return (saved == null || saved.trim().isEmpty()) ? DEFAULT_URL : saved.trim();
-    }
-
-    private String saveCurrentUrl() {
-        String raw = urlInput.getText().toString().trim();
-        if (raw.isEmpty()) {
-            raw = DEFAULT_URL;
-        } else if (!raw.startsWith("http://") && !raw.startsWith("https://")) {
-            raw = "https://" + raw;
-        }
-        urlInput.setText(raw);
-        prefs.edit().putString(KEY_URL, raw).apply();
-        return raw;
     }
 
     private String getSavedUpdateUrl() {
@@ -748,18 +1110,29 @@ public class MainActivity extends Activity {
         return (saved == null || saved.trim().isEmpty()) ? DEFAULT_UPDATE_URL : saved.trim();
     }
 
-    private String saveCurrentUpdateUrl() {
-        String raw = updateUrlInput.getText().toString().trim();
-        prefs.edit().putString(KEY_UPDATE_URL, raw).apply();
-        return raw;
+    private String getQuickPromptsRaw() {
+        String saved = prefs.getString(KEY_QUICK_PROMPTS, DEFAULT_PROMPTS);
+        return (saved == null || saved.trim().isEmpty()) ? DEFAULT_PROMPTS : saved.trim();
+    }
+
+    private String getThemeMode() {
+        return prefs.getString(KEY_THEME_MODE, "light");
+    }
+
+    private int getTextZoom() {
+        return prefs.getInt(KEY_TEXT_ZOOM, 100);
     }
 
     private boolean isZhEnabled() {
         return prefs.getBoolean(KEY_ZH_ENABLED, true);
     }
 
-    private boolean isLightPrefEnabled() {
-        return prefs.getBoolean(KEY_LIGHT_PREF, true);
+    private boolean isKeepScreenOn() {
+        return prefs.getBoolean(KEY_KEEP_SCREEN_ON, false);
+    }
+
+    private boolean isNotifyEnabled() {
+        return prefs.getBoolean(KEY_NOTIFY_ENABLED, true);
     }
 
     private boolean isAutoCheckUpdateEnabled() {
