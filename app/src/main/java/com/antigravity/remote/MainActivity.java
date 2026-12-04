@@ -3,14 +3,18 @@ package com.antigravity.remote;
 import android.annotation.SuppressLint;
 import android.app.Activity;
 import android.content.ActivityNotFoundException;
+import android.content.Context;
 import android.content.Intent;
 import android.content.SharedPreferences;
 import android.graphics.Bitmap;
 import android.graphics.Color;
 import android.graphics.Typeface;
 import android.graphics.drawable.GradientDrawable;
+import android.net.ConnectivityManager;
+import android.net.Network;
 import android.net.Uri;
 import android.os.Bundle;
+import android.provider.Settings;
 import android.text.InputType;
 import android.util.TypedValue;
 import android.view.Gravity;
@@ -92,6 +96,8 @@ public class MainActivity extends Activity {
     private String zhPatchScript = "";
     private ScriptHandler zhScriptHandler;
     private ValueCallback<Uri[]> filePathCallback;
+    private ConnectivityManager.NetworkCallback networkCallback;
+    private long lastNetworkReconnectMs = 0L;
 
     @Override
     protected void onCreate(Bundle savedInstanceState) {
@@ -102,6 +108,7 @@ public class MainActivity extends Activity {
 
         setupLightSystemBars();
         setContentView(buildUi());
+        registerNetworkMonitor();
         loadTargetUrl(getSavedUrl());
 
         if (isAutoCheckUpdateEnabled()) {
@@ -330,6 +337,16 @@ public class MainActivity extends Activity {
             Toast.makeText(this, "已恢复为 " + DEFAULT_URL, Toast.LENGTH_SHORT).show();
         });
         card.addView(resetBtn, makeTopMargin(10));
+
+        Button batteryBtn = makeOutlineButton("关闭系统省电限制（防止切后台断连）", accentBlue, borderLight);
+        batteryBtn.setOnClickListener(v -> {
+            try {
+                startActivity(new Intent(Settings.ACTION_IGNORE_BATTERY_OPTIMIZATION_SETTINGS));
+            } catch (Exception e) {
+                Toast.makeText(this, "请在手机系统设置中将本应用电池策略设为「无限制」", Toast.LENGTH_LONG).show();
+            }
+        });
+        card.addView(batteryBtn, makeTopMargin(10));
 
         container.addView(card, new LinearLayout.LayoutParams(
                 LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT));
@@ -594,6 +611,16 @@ public class MainActivity extends Activity {
     }
 
     @Override
+    protected void onResume() {
+        super.onResume();
+        if (webView != null) {
+            webView.onResume();
+            webView.resumeTimers();
+            webView.evaluateJavascript("try{window.dispatchEvent(new Event('online'));}catch(e){}", null);
+        }
+    }
+
+    @Override
     protected void onPause() {
         super.onPause();
         CookieManager.getInstance().flush();
@@ -603,6 +630,40 @@ public class MainActivity extends Activity {
     protected void onStop() {
         super.onStop();
         CookieManager.getInstance().flush();
+    }
+
+    @Override
+    protected void onDestroy() {
+        super.onDestroy();
+        try {
+            if (networkCallback != null) {
+                ConnectivityManager cm = (ConnectivityManager) getSystemService(Context.CONNECTIVITY_SERVICE);
+                if (cm != null) cm.unregisterNetworkCallback(networkCallback);
+            }
+        } catch (Exception ignored) {
+        }
+    }
+
+    private void registerNetworkMonitor() {
+        try {
+            ConnectivityManager cm = (ConnectivityManager) getSystemService(Context.CONNECTIVITY_SERVICE);
+            if (cm == null) return;
+            networkCallback = new ConnectivityManager.NetworkCallback() {
+                @Override
+                public void onAvailable(Network network) {
+                    long now = System.currentTimeMillis();
+                    if (now - lastNetworkReconnectMs < 4000) return;
+                    lastNetworkReconnectMs = now;
+                    runOnUiThread(() -> {
+                        if (webView != null) {
+                            webView.evaluateJavascript("try{window.dispatchEvent(new Event('online'));}catch(e){}", null);
+                        }
+                    });
+                }
+            };
+            cm.registerDefaultNetworkCallback(networkCallback);
+        } catch (Exception ignored) {
+        }
     }
 
     private void injectLightPreference() {

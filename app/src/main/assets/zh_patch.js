@@ -97,6 +97,9 @@
     "Connect": "连接",
     "Connected": "已连接",
     "Connecting...": "连接中...",
+    "Connecting to instance...": "正在连接到电脑实例...",
+    "Instance disconnected": "实例连接已断开",
+    "Waiting for connection or Wi-Fi to resume...": "等待网络恢复并自动重连...",
     "Disconnected": "已断开",
     "Reconnect": "重新连接",
     "Online": "在线",
@@ -438,7 +441,48 @@
 
   window.__agBroadcastZh = broadcastToIframes;
 
+  var disconnectSince = 0;
+  function checkConnectionHealth() {
+    try {
+      if (!document.body) return;
+      var txt = document.body.innerText || "";
+      var isStuck = txt.indexOf("实例连接已断开") !== -1
+        || txt.indexOf("Instance disconnected") !== -1
+        || txt.indexOf("正在连接到电脑实例") !== -1
+        || txt.indexOf("Connecting to instance") !== -1;
+      if (isStuck) {
+        if (!disconnectSince) disconnectSince = Date.now();
+        var elapsed = Date.now() - disconnectSince;
+        if (elapsed > 10000 && elapsed < 12000) {
+          try { window.dispatchEvent(new Event("online")); } catch (e) {}
+        } else if (elapsed >= 18000) {
+          disconnectSince = 0;
+          try {
+            if (window.top && window.top !== window) {
+              window.top.postMessage({ type: "AG_NEED_RELOAD" }, "*");
+            } else {
+              location.reload();
+            }
+          } catch (e) {
+            location.reload();
+          }
+        }
+      } else {
+        disconnectSince = 0;
+      }
+    } catch (e) {}
+  }
+
+  window.addEventListener("message", function (ev) {
+    try {
+      if (ev && ev.data && ev.data.type === "AG_NEED_RELOAD" && window === window.top) {
+        location.reload();
+      }
+    } catch (e) {}
+  });
+
   setInterval(sweepAll, 600);
+  setInterval(checkConnectionHealth, 2500);
   document.addEventListener("click", function () {
     setTimeout(sweepAll, 100);
     setTimeout(sweepAll, 350);
