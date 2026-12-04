@@ -1,4 +1,21 @@
 (function () {
+  if (window.__agZhPatchedV2) return;
+  window.__agZhPatchedV2 = true;
+
+  window.__agClosedShadows = window.__agClosedShadows || [];
+  try {
+    var origAttach = Element.prototype.attachShadow;
+    if (origAttach && !origAttach.__agWrapped) {
+      var wrapped = function (init) {
+        var r = origAttach.call(this, init);
+        try { window.__agClosedShadows.push(r); } catch (e) {}
+        return r;
+      };
+      wrapped.__agWrapped = true;
+      Element.prototype.attachShadow = wrapped;
+    }
+  } catch (e) {}
+
   var RAW_DICT = {
     "New Conversation": "新建对话",
     "New conversation": "新建对话",
@@ -98,6 +115,7 @@
     "Artifacts": "产物",
     "Files Changed": "已修改文件",
     "Changed Files": "已修改文件",
+    "Review": "审阅",
     "Terminals": "终端",
     "Terminal": "终端",
     "Console": "控制台",
@@ -186,8 +204,10 @@
     "Show less": "收起",
     "Thinking...": "思考中...",
     "Loading...": "加载中...",
+    "just now": "刚刚",
     "No conversations yet": "暂无对话",
     "Ask anything...": "输入任何问题或指令...",
+    "Ask anything, @ to mention, / for actions": "输入任何问题，@ 提及文件，/ 调用指令",
     "Type a message...": "输入消息..."
   };
 
@@ -203,9 +223,17 @@
   function lookup(text) {
     if (!text) return null;
     var trimmed = text.replace(/\s+/g, " ").trim();
-    if (!trimmed || trimmed.length > 64) return null;
+    if (!trimmed || trimmed.length > 80) return null;
     if (RAW_DICT[trimmed]) return RAW_DICT[trimmed];
-    return DICT_LOWER[trimmed.toLowerCase()] || null;
+    var low = trimmed.toLowerCase();
+    if (DICT_LOWER[low]) return DICT_LOWER[low];
+    var m;
+    if ((m = /^(\d+)\s+files?\s+changed$/i.exec(trimmed))) return "已修改 " + m[1] + " 个文件";
+    if ((m = /^(\d+)s\s+ago$/i.exec(trimmed))) return m[1] + " 秒前";
+    if ((m = /^(\d+)m\s+ago$/i.exec(trimmed))) return m[1] + " 分钟前";
+    if ((m = /^(\d+)h\s+ago$/i.exec(trimmed))) return m[1] + " 小时前";
+    if ((m = /^(\d+)d\s+ago$/i.exec(trimmed))) return m[1] + " 天前";
+    return null;
   }
 
   function isMaterialIcon(el) {
@@ -225,7 +253,7 @@
     return false;
   }
 
-  var stats = { hits: 0, shadows: 0, iframes: 0, blockedIframes: 0 };
+  var stats = { hits: 0, totalHits: 0, shadows: 0 };
 
   function translateTextNode(node) {
     if (!node || !node.nodeValue) return;
@@ -235,6 +263,7 @@
     if (mapped && mapped !== trimmed) {
       node.nodeValue = raw.replace(trimmed, mapped);
       stats.hits++;
+      stats.totalHits++;
     }
   }
 
@@ -247,6 +276,7 @@
       if (mapped && mapped !== val) {
         el.setAttribute(attrs[i], mapped);
         stats.hits++;
+        stats.totalHits++;
       }
     }
   }
@@ -258,6 +288,7 @@
     observedRoots.add(root);
     try {
       var mo = new MutationObserver(function (mutations) {
+        if (!window.__agZhEnabled) return;
         for (var i = 0; i < mutations.length; i++) {
           var m = mutations[i];
           if (m.type === "characterData") {
@@ -289,17 +320,6 @@
         observeRoot(node.shadowRoot);
         walk(node.shadowRoot);
       }
-      if (node.tagName === "IFRAME") {
-        stats.iframes++;
-        try {
-          if (node.contentDocument && node.contentDocument.documentElement) {
-            observeRoot(node.contentDocument.documentElement);
-            walk(node.contentDocument.documentElement);
-          }
-        } catch (e) {
-          stats.blockedIframes++;
-        }
-      }
     }
     var children = node.childNodes;
     if (children) {
@@ -311,7 +331,8 @@
 
   function sweepAll() {
     if (!window.__agZhEnabled) return "disabled";
-    stats = { hits: 0, shadows: 0, iframes: 0, blockedIframes: 0 };
+    stats.hits = 0;
+    stats.shadows = 0;
     if (document.documentElement) {
       observeRoot(document.documentElement);
       walk(document.documentElement);
@@ -326,24 +347,49 @@
         }
       }
     }
-    return "hits=" + stats.hits + ",shadows=" + stats.shadows + ",iframes=" + stats.iframes + ",blocked=" + stats.blockedIframes;
+    return "total=" + stats.totalHits + ",now=" + stats.hits + ",shadows=" + stats.shadows;
   }
 
   window.__agZhEnabled = true;
   window.__agApplyZh = sweepAll;
 
-  if (!window.__agZhLoopStarted) {
-    window.__agZhLoopStarted = true;
-    setInterval(sweepAll, 600);
-    document.addEventListener("click", function () {
-      setTimeout(sweepAll, 100);
-      setTimeout(sweepAll, 350);
-    }, true);
-    document.addEventListener("touchend", function () {
-      setTimeout(sweepAll, 120);
-      setTimeout(sweepAll, 400);
-    }, true);
+  window.addEventListener("message", function (ev) {
+    try {
+      if (ev && ev.data && ev.data.type === "AG_ZH_SET") {
+        window.__agZhEnabled = !!ev.data.enabled;
+        if (window.__agZhEnabled) sweepAll();
+      }
+    } catch (e) {}
+  });
+
+  function broadcastToIframes(enabled) {
+    try {
+      var frames = document.querySelectorAll("iframe");
+      for (var i = 0; i < frames.length; i++) {
+        try {
+          if (frames[i].contentWindow) {
+            frames[i].contentWindow.postMessage({ type: "AG_ZH_SET", enabled: enabled }, "*");
+          }
+        } catch (e) {}
+      }
+    } catch (e) {}
   }
 
-  return sweepAll();
+  window.__agBroadcastZh = broadcastToIframes;
+
+  setInterval(sweepAll, 600);
+  document.addEventListener("click", function () {
+    setTimeout(sweepAll, 100);
+    setTimeout(sweepAll, 350);
+  }, true);
+  document.addEventListener("touchend", function () {
+    setTimeout(sweepAll, 120);
+    setTimeout(sweepAll, 400);
+  }, true);
+
+  if (document.readyState === "loading") {
+    document.addEventListener("DOMContentLoaded", sweepAll);
+  } else {
+    sweepAll();
+  }
 })();

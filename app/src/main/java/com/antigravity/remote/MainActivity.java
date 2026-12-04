@@ -36,11 +36,15 @@ import android.widget.Toast;
 
 import androidx.browser.customtabs.CustomTabColorSchemeParams;
 import androidx.browser.customtabs.CustomTabsIntent;
+import androidx.webkit.ScriptHandler;
+import androidx.webkit.WebViewCompat;
+import androidx.webkit.WebViewFeature;
 
 import java.io.BufferedReader;
 import java.io.InputStream;
 import java.io.InputStreamReader;
 import java.nio.charset.StandardCharsets;
+import java.util.Collections;
 import java.util.HashMap;
 import java.util.Map;
 
@@ -86,6 +90,7 @@ public class MainActivity extends Activity {
     private Button zhToggleBtn;
     private TextView titleView;
     private String zhPatchScript = "";
+    private ScriptHandler zhScriptHandler;
     private ValueCallback<Uri[]> filePathCallback;
 
     @Override
@@ -152,10 +157,12 @@ public class MainActivity extends Activity {
             boolean next = !isZhEnabled();
             prefs.edit().putBoolean(KEY_ZH_ENABLED, next).apply();
             zhToggleBtn.setText(next ? "汉化:开" : "汉化:关");
+            syncDocumentStartScript();
             if (next) {
-                injectPatches(true);
+                webView.evaluateJavascript("if(window.__agBroadcastZh)window.__agBroadcastZh(true);if(window.__agApplyZh)window.__agApplyZh();", null);
+                Toast.makeText(this, "已开启全框架菜单汉化", Toast.LENGTH_SHORT).show();
             } else {
-                webView.evaluateJavascript("window.__agZhEnabled = false;", null);
+                webView.evaluateJavascript("window.__agZhEnabled=false;if(window.__agBroadcastZh)window.__agBroadcastZh(false);", null);
                 webView.reload();
                 Toast.makeText(this, "已关闭汉化，正在刷新原版页面", Toast.LENGTH_SHORT).show();
             }
@@ -485,6 +492,8 @@ public class MainActivity extends Activity {
         cm.setAcceptCookie(true);
         cm.setAcceptThirdPartyCookies(wv, true);
 
+        syncDocumentStartScript();
+
         wv.setWebViewClient(new WebViewClient() {
             @Override
             public boolean shouldOverrideUrlLoading(WebView view, WebResourceRequest request) {
@@ -551,14 +560,34 @@ public class MainActivity extends Activity {
         webView.loadUrl(url, headers);
     }
 
+    private void syncDocumentStartScript() {
+        try {
+            if (zhScriptHandler != null) {
+                zhScriptHandler.remove();
+                zhScriptHandler = null;
+            }
+            if (isZhEnabled()
+                    && zhPatchScript != null && !zhPatchScript.isEmpty()
+                    && WebViewFeature.isFeatureSupported(WebViewFeature.DOCUMENT_START_SCRIPT)) {
+                zhScriptHandler = WebViewCompat.addDocumentStartJavaScript(
+                        webView,
+                        zhPatchScript,
+                        Collections.singleton("*"));
+            }
+        } catch (Exception ignored) {
+        }
+    }
+
     private void injectPatches(boolean showToast) {
         if (isLightPrefEnabled()) {
             injectLightPreference();
         }
         if (isZhEnabled() && zhPatchScript != null && !zhPatchScript.isEmpty()) {
-            webView.evaluateJavascript(zhPatchScript, value -> {
+            String js = zhPatchScript + "\n(window.__agApplyZh ? window.__agApplyZh() : 'ready');";
+            webView.evaluateJavascript(js, value -> {
                 if (showToast) {
-                    Toast.makeText(this, "汉化状态: " + value, Toast.LENGTH_LONG).show();
+                    boolean docStart = WebViewFeature.isFeatureSupported(WebViewFeature.DOCUMENT_START_SCRIPT);
+                    Toast.makeText(this, "全框架注入=" + docStart + " | " + value, Toast.LENGTH_LONG).show();
                 }
             });
         }
