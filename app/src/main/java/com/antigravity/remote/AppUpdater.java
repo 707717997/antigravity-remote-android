@@ -159,7 +159,7 @@ public class AppUpdater {
     }
 
     @SuppressWarnings("deprecation")
-    private static void startDownloadAndInstall(Activity activity, String apkUrl) {
+    public static void startDownloadAndInstall(Activity activity, String apkUrl) {
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O
                 && !activity.getPackageManager().canRequestPackageInstalls()) {
             new AlertDialog.Builder(activity, android.R.style.Theme_Material_Light_Dialog_Alert)

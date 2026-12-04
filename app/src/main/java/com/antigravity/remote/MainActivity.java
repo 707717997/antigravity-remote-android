@@ -736,10 +736,27 @@ public class MainActivity extends Activity {
 
         syncDocumentStartScript();
 
+        wv.setDownloadListener((url, userAgent, contentDisposition, mimetype, contentLength) -> {
+            if (isApkLink(url, contentDisposition, mimetype)) {
+                AppUpdater.startDownloadAndInstall(MainActivity.this, url);
+            } else {
+                try {
+                    startActivity(new Intent(Intent.ACTION_VIEW, Uri.parse(url)));
+                } catch (Exception e) {
+                    Toast.makeText(MainActivity.this, "无法下载该文件", Toast.LENGTH_SHORT).show();
+                }
+            }
+        });
+
         wv.setWebViewClient(new WebViewClient() {
             @Override
             public boolean shouldOverrideUrlLoading(WebView view, WebResourceRequest request) {
                 Uri uri = request.getUrl();
+                String urlStr = uri.toString();
+                if (isApkLink(urlStr, null, null)) {
+                    AppUpdater.startDownloadAndInstall(MainActivity.this, urlStr);
+                    return true;
+                }
                 String scheme = uri.getScheme();
                 if ("http".equalsIgnoreCase(scheme) || "https".equalsIgnoreCase(scheme)) {
                     return false;
@@ -797,6 +814,20 @@ public class MainActivity extends Activity {
         });
     }
 
+    private boolean isApkLink(String url, String contentDisposition, String mimetype) {
+        if (mimetype != null && mimetype.equalsIgnoreCase("application/vnd.android.package-archive")) {
+            return true;
+        }
+        if (contentDisposition != null && contentDisposition.toLowerCase().contains(".apk")) {
+            return true;
+        }
+        if (url != null) {
+            String clean = url.split("\\?")[0].split("#")[0].toLowerCase();
+            return clean.endsWith(".apk");
+        }
+        return false;
+    }
+
     public class AndroidBridge {
         @JavascriptInterface
         public void notify(String title, String body) {
@@ -806,6 +837,12 @@ public class MainActivity extends Activity {
         @JavascriptInterface
         public void toast(String text) {
             runOnUiThread(() -> Toast.makeText(MainActivity.this, text, Toast.LENGTH_SHORT).show());
+        }
+
+        @JavascriptInterface
+        public void installApk(String url) {
+            if (url == null || url.trim().isEmpty()) return;
+            runOnUiThread(() -> AppUpdater.startDownloadAndInstall(MainActivity.this, url.trim()));
         }
     }
 

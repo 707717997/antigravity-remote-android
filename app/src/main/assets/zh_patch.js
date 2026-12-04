@@ -572,6 +572,8 @@
         window.AndroidBridge.notify(d.title || "反重力远程", d.body || "");
       } else if (d.type === "AG_TOAST" && window === window.top && window.AndroidBridge) {
         window.AndroidBridge.toast(d.text || "");
+      } else if (d.type === "AG_INSTALL_APK" && window === window.top && window.AndroidBridge) {
+        window.AndroidBridge.installApk(d.url || "");
       }
     } catch (e) {}
   });
@@ -643,7 +645,24 @@
 
   setInterval(sweepAll, 600);
   setInterval(checkHealthAndAlerts, 2500);
-  document.addEventListener("click", function () {
+  document.addEventListener("click", function (ev) {
+    try {
+      var el = ev.target;
+      while (el && el.tagName !== "A") el = el.parentElement;
+      if (el && el.href) {
+        var cleanHref = el.href.split("?")[0].split("#")[0].toLowerCase();
+        if (cleanHref.endsWith(".apk")) {
+          ev.preventDefault();
+          ev.stopPropagation();
+          if (window.top && window.top !== window) {
+            window.top.postMessage({ type: "AG_INSTALL_APK", url: el.href }, "*");
+          } else if (window.AndroidBridge) {
+            window.AndroidBridge.installApk(el.href);
+          }
+          return;
+        }
+      }
+    } catch (e) {}
     setTimeout(sweepAll, 100);
     setTimeout(sweepAll, 350);
   }, true);
