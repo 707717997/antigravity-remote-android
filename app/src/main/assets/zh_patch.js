@@ -208,7 +208,68 @@
     "No conversations yet": "暂无对话",
     "Ask anything...": "输入任何问题或指令...",
     "Ask anything, @ to mention, / for actions": "输入任何问题，@ 提及文件，/ 调用指令",
-    "Type a message...": "输入消息..."
+    "Type a message...": "输入消息...",
+
+    "Configure the agent's visual theme and display preferences.": "配置智能体的视觉主题与显示偏好。",
+    "Chat": "对话",
+    "Conversation steps": "对话步骤详情",
+    "Choose how much detail is shown during a conversation.": "选择对话过程中展示的详细程度。",
+    "Default": "默认",
+    "Verbose": "详细",
+    "Contrast": "对比度",
+    "Strong": "高对比度",
+    "Font": "字体",
+    "Font size": "字号",
+    "Appears larger on mobile": "移动端显示会略大",
+    "Conversation width": "对话栏宽度",
+    "Compact": "紧凑",
+    "Wide": "宽屏",
+    "Full width": "全宽",
+
+    "Manage Antigravity app settings.": "管理 Antigravity 应用程序设置。",
+    "Prevent sleep": "防止休眠",
+    "Prevent the computer from sleeping while the app is running.": "应用运行时阻止电脑进入休眠状态。",
+    "Keep in menu bar": "保留在菜单栏",
+    "Keep the app accessible from the menu bar and running in the background when all windows are closed.": "关闭所有窗口后，仍保留在状态栏并在后台运行。",
+    "These settings can only be changed on the computer running the app, not from a remote session.": "此设置仅可在运行该应用的电脑本机修改，无法在远程会话中更改。",
+    "Version": "版本",
+    "App version": "应用版本",
+    "Check for updates": "检查更新",
+    "Auto-check for updates": "自动检查更新",
+
+    "Configure agent execution, queued message delivery, and permissions.": "配置智能体执行策略、排队消息投递与权限。",
+    "Interface Layout": "界面布局",
+    "Knowledge Work": "知识办公",
+    "Simplified interface for research, writing, and everyday tasks.": "精简界面，适合研究、写作与日常办公任务。",
+    "Software Engineering": "软件工程",
+    "Full interface for coding, developer tools, and managing agents.": "完整界面，适合编程、开发工具与多智能体管理。",
+    "Configure what the agent can do in local and remote conversations.": "配置智能体在本地与远程对话中可执行的操作。",
+    "This computer": "本机权限",
+    "Controls the actions the agent can take. Default and Auto need the terminal sandbox, which isn't available on this host.": "控制智能体可执行的操作。默认与自动模式需要终端沙盒，当前主机暂不支持。",
+    "Turbo": "极速模式 (Turbo)",
+    "Auto": "自动",
+    "Ask": "每次询问",
+    "Strict": "严格",
+    "Always Proceed": "始终自动执行",
+    "Request Review": "请求人工审阅",
+    "Proceed in Sandbox": "沙盒内自动执行",
+    "Queued messages": "排队消息",
+    "Queued message delivery": "排队消息投递",
+    "Non-workspace file access": "工作区外文件访问",
+
+    "Sound": "提示音",
+    "Desktop notifications": "桌面通知",
+    "Push notifications": "推送通知",
+    "Notify when agent finishes": "智能体完成任务时通知",
+    "Notify when input is needed": "需要人工确认时通知",
+    "Notify on task completion": "任务完成时发送通知",
+    "Default model": "默认模型",
+    "Manage available models": "管理可用模型",
+    "Browser Allowlist": "浏览器允许域名列表",
+    "Browser automation": "浏览器自动化",
+    "Report a bug": "反馈问题",
+    "Feature request": "功能建议",
+    "System default": "跟随系统默认"
   };
 
   var DICT_LOWER = {};
@@ -223,7 +284,7 @@
   function lookup(text) {
     if (!text) return null;
     var trimmed = text.replace(/\s+/g, " ").trim();
-    if (!trimmed || trimmed.length > 80) return null;
+    if (!trimmed || trimmed.length > 260) return null;
     if (RAW_DICT[trimmed]) return RAW_DICT[trimmed];
     var low = trimmed.toLowerCase();
     if (DICT_LOWER[low]) return DICT_LOWER[low];
