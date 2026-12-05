@@ -183,28 +183,133 @@
     } catch (e) {}
   }
 
-  function injectPromptText(text) {
+  function findDeep(root, selector) {
+    if (!root) return null;
     try {
-      var target = document.querySelector("textarea, [contenteditable='true']");
+      var direct = root.querySelector(selector);
+      if (direct) return direct;
+    } catch (e) {}
+    var all = [];
+    try { all = root.querySelectorAll("*"); } catch (e) {}
+    for (var i = 0; i < all.length; i++) {
+      if (all[i].shadowRoot) {
+        var found = findDeep(all[i].shadowRoot, selector);
+        if (found) return found;
+      }
+    }
+    if (root === document && window.__agClosedShadows) {
+      for (var j = 0; j < window.__agClosedShadows.length; j++) {
+        var found2 = findDeep(window.__agClosedShadows[j], selector);
+        if (found2) return found2;
+      }
+    }
+    return null;
+  }
+
+  function clickSendButton() {
+    try {
+      var sel = "button[aria-label*='Send' i], button[aria-label*='发送'], button[title*='Send' i], button[type='submit']";
+      var btn = findDeep(document, sel);
+      if (btn && !btn.disabled) {
+        btn.click();
+        return true;
+      }
+      // Fallback: rightmost enabled button near composer
+      var target = findDeep(document, "[contenteditable='true'][role='textbox'], [contenteditable='true'], textarea");
+      if (target) {
+        var box = target.closest("form, div");
+        for (var up = 0; up < 4 && box; up++) {
+          var btns = box.querySelectorAll("button");
+          if (btns.length > 0) {
+            var last = btns[btns.length - 1];
+            if (last && !last.disabled) {
+              last.click();
+              return true;
+            }
+          }
+          box = box.parentElement;
+        }
+      }
+    } catch (e) {}
+    return false;
+  }
+
+  function injectPromptText(text, autoSend) {
+    try {
+      var target = findDeep(document, "[contenteditable='true'][role='textbox'], [contenteditable='true'], textarea");
       if (!target) return false;
       target.focus();
       if (target.tagName === "TEXTAREA" || target.tagName === "INPUT") {
-        var nativeSetter = Object.getOwnPropertyDescriptor(window.HTMLTextAreaElement.prototype, "value");
+        var proto = target.tagName === "TEXTAREA" ? window.HTMLTextAreaElement.prototype : window.HTMLInputElement.prototype;
+        var nativeSetter = Object.getOwnPropertyDescriptor(proto, "value");
+        var nextVal = (target.value ? target.value + " " : "") + text;
         if (nativeSetter && nativeSetter.set) {
-          nativeSetter.set.call(target, text);
+          nativeSetter.set.call(target, nextVal);
         } else {
-          target.value = text;
+          target.value = nextVal;
         }
         target.dispatchEvent(new Event("input", { bubbles: true }));
         target.dispatchEvent(new Event("change", { bubbles: true }));
       } else {
-        target.textContent = text;
-        target.dispatchEvent(new InputEvent("input", { bubbles: true, data: text, inputType: "insertText" }));
+        try {
+          var sel = window.getSelection();
+          var range = document.createRange();
+          range.selectNodeContents(target);
+          range.collapse(false);
+          sel.removeAllRanges();
+          sel.addRange(range);
+        } catch (e) {}
+        var ok = false;
+        try { ok = document.execCommand("insertText", false, text); } catch (e) {}
+        if (!ok) {
+          target.textContent = (target.textContent || "") + text;
+          target.dispatchEvent(new InputEvent("input", { bubbles: true, data: text, inputType: "insertText" }));
+        }
+      }
+      if (autoSend) {
+        setTimeout(function () {
+          if (!clickSendButton()) {
+            try {
+              target.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", code: "Enter", keyCode: 13, which: 13, bubbles: true }));
+            } catch (e) {}
+          }
+        }, 160);
       }
       return true;
     } catch (e) {
       return false;
     }
+  }
+
+  function scrollChatToBottom() {
+    try {
+      var best = null;
+      var bestDiff = 0;
+      var els = document.querySelectorAll("div, main, section");
+      for (var i = 0; i < els.length; i++) {
+        var el = els[i];
+        var diff = el.scrollHeight - el.clientHeight;
+        if (diff > 120 && diff > bestDiff) {
+          var st = window.getComputedStyle(el);
+          if (st.overflowY === "auto" || st.overflowY === "scroll" || st.overflowY === "overlay") {
+            best = el;
+            bestDiff = diff;
+          }
+        }
+      }
+      if (best) {
+        best.scrollTo({ top: best.scrollHeight, behavior: "smooth" });
+        return true;
+      }
+      window.scrollTo({ top: document.documentElement.scrollHeight, behavior: "smooth" });
+      return true;
+    } catch (e) {
+      return false;
+    }
+  }
+
+  function quickApproveAction() {
+    return clickByTextOrAria(["批准", "Approve", "允许一次", "Allow Once", "允许", "Allow", "继续执行", "Proceed", "接受", "Accept"]);
   }
 
   function clickByTextOrAria(patterns) {
@@ -305,8 +410,16 @@
       } else if (d.type === "AG_THEME_SET") {
         applyTheme(d.mode);
       } else if (d.type === "AG_INJECT_PROMPT") {
-        if (injectPromptText(d.text)) {
-          postToTop({ type: "AG_TOAST", text: "已填入快捷指令，点发送即可" });
+        if (injectPromptText(d.text, !!d.autoSend)) {
+          postToTop({ type: "AG_TOAST", text: d.autoSend ? "已发送：" + d.text : "已填入：" + d.text });
+        }
+      } else if (d.type === "AG_SCROLL_BOTTOM") {
+        if (scrollChatToBottom()) {
+          postToTop({ type: "AG_TOAST", text: "已滚动到最新消息" });
+        }
+      } else if (d.type === "AG_QUICK_APPROVE") {
+        if (quickApproveAction()) {
+          postToTop({ type: "AG_TOAST", text: "已点击批准/允许" });
         }
       } else if (d.type === "AG_OPEN_QUOTA") {
         openQuotaPanel();

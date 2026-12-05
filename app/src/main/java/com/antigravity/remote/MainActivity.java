@@ -9,6 +9,8 @@ import android.app.NotificationChannel;
 import android.app.NotificationManager;
 import android.app.PendingIntent;
 import android.content.ActivityNotFoundException;
+import android.content.ClipData;
+import android.content.ClipboardManager;
 import android.content.Context;
 import android.content.Intent;
 import android.content.SharedPreferences;
@@ -89,6 +91,7 @@ public class MainActivity extends Activity {
     private static final String KEY_TEXT_ZOOM = "text_zoom";
     private static final String KEY_QUICK_BAR_VISIBLE = "quick_bar_visible";
     private static final String KEY_QUICK_PROMPTS = "quick_prompts";
+    private static final String KEY_QUICK_AUTO_SEND = "quick_auto_send";
     private static final String KEY_ACCOUNTS = "google_accounts";
     private static final String KEY_ACTIVE_ACCOUNT_IDX = "active_account_idx";
     private static final String KEY_AUTO_FOLLOW_ACCOUNT = "auto_follow_account";
@@ -237,42 +240,33 @@ public class MainActivity extends Activity {
         rootLayout.setOrientation(LinearLayout.VERTICAL);
         rootLayout.setBackgroundColor(bgMain);
 
-        // Top Toolbar (single-line scrollable so title never wraps)
+        // Redesigned Clean Top Toolbar (5 crisp buttons, zero crowding)
         topBar = new LinearLayout(this);
         topBar.setOrientation(LinearLayout.HORIZONTAL);
         topBar.setBackgroundColor(surface);
         topBar.setGravity(Gravity.CENTER_VERTICAL);
-        topBar.setPadding(dp(8), dp(6), dp(8), dp(6));
+        topBar.setPadding(dp(12), dp(8), dp(10), dp(8));
+
+        View brandDot = new View(this);
+        GradientDrawable dotBg = new GradientDrawable();
+        dotBg.setShape(GradientDrawable.OVAL);
+        dotBg.setColor(accentBlue);
+        brandDot.setBackground(dotBg);
+        LinearLayout.LayoutParams dotLp = new LinearLayout.LayoutParams(dp(9), dp(9));
+        dotLp.rightMargin = dp(6);
+        topBar.addView(brandDot, dotLp);
 
         titleView = new TextView(this);
         titleView.setText("反重力");
         titleView.setSingleLine(true);
         titleView.setTextColor(textPrimary);
-        titleView.setTextSize(TypedValue.COMPLEX_UNIT_SP, 14);
+        titleView.setTextSize(TypedValue.COMPLEX_UNIT_SP, 15.5f);
         titleView.setTypeface(Typeface.DEFAULT_BOLD);
-        LinearLayout.LayoutParams titleLp = new LinearLayout.LayoutParams(
-                LinearLayout.LayoutParams.WRAP_CONTENT, LinearLayout.LayoutParams.WRAP_CONTENT);
-        titleLp.rightMargin = dp(6);
-        topBar.addView(titleView, titleLp);
+        topBar.addView(titleView, new LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f));
 
-        HorizontalScrollView btnScroll = new HorizontalScrollView(this);
-        btnScroll.setHorizontalScrollBarEnabled(false);
-        LinearLayout btnRow = new LinearLayout(this);
-        btnRow.setOrientation(LinearLayout.HORIZONTAL);
-        btnRow.setGravity(Gravity.CENTER_VERTICAL | Gravity.END);
-        btnScroll.addView(btnRow);
-        topBar.addView(btnScroll, new LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f));
-
-        Button quickToggleBtn = makeToolbarPill("快捷", textPrimary, bgMain);
-        quickToggleBtn.setOnClickListener(v -> {
-            boolean show = quickBarScroll.getVisibility() != View.VISIBLE;
-            quickBarScroll.setVisibility(show ? View.VISIBLE : View.GONE);
-            prefs.edit().putBoolean(KEY_QUICK_BAR_VISIBLE, show).apply();
-        });
-        btnRow.addView(quickToggleBtn);
-
-        Button quotaBtn = makeToolbarPill("额度", Color.parseColor("#0F766E"), accentSoft);
-        quotaBtn.setOnClickListener(v -> {
+        Button accountQuotaBtn = makeToolbarPill("账号·额度", accentBlue, accentSoft);
+        accountQuotaBtn.setTypeface(Typeface.DEFAULT_BOLD);
+        accountQuotaBtn.setOnClickListener(v -> {
             boolean showing = quotaPanel.getVisibility() == View.VISIBLE;
             settingsPanel.setVisibility(View.GONE);
             if (showing) {
@@ -282,43 +276,27 @@ public class MainActivity extends Activity {
                 quotaHelper.loadQuota();
             }
         });
-        btnRow.addView(quotaBtn, makeToolbarMargin());
+        topBar.addView(accountQuotaBtn);
 
-        Button switchAccBtn = makeToolbarPill("切号", accentBlue, accentSoft);
-        switchAccBtn.setOnClickListener(v -> showAccountSwitcherDialog());
-        btnRow.addView(switchAccBtn, makeToolbarMargin());
+        Button quickToggleBtn = makeToolbarPill("快捷", textPrimary, bgMain);
+        quickToggleBtn.setOnClickListener(v -> {
+            boolean show = quickBarScroll.getVisibility() != View.VISIBLE;
+            quickBarScroll.setVisibility(show ? View.VISIBLE : View.GONE);
+            prefs.edit().putBoolean(KEY_QUICK_BAR_VISIBLE, show).apply();
+        });
+        topBar.addView(quickToggleBtn, makeToolbarMargin());
 
         Button fsBtn = makeToolbarPill("全屏", textPrimary, bgMain);
         fsBtn.setOnClickListener(v -> setFullscreenMode(true));
-        btnRow.addView(fsBtn, makeToolbarMargin());
-
-        zhToggleBtn = makeToolbarPill(isZhEnabled() ? "汉:开" : "汉:关", accentBlue, accentSoft);
-        zhToggleBtn.setOnClickListener(v -> {
-            boolean next = !isZhEnabled();
-            prefs.edit().putBoolean(KEY_ZH_ENABLED, next).apply();
-            zhToggleBtn.setText(next ? "汉:开" : "汉:关");
-            syncDocumentStartScript();
-            if (next) {
-                broadcastMessage("{\"type\":\"AG_ZH_SET\",\"enabled\":true}");
-                Toast.makeText(this, "已开启全框架汉化", Toast.LENGTH_SHORT).show();
-            } else {
-                broadcastMessage("{\"type\":\"AG_ZH_SET\",\"enabled\":false}");
-                webView.reload();
-                Toast.makeText(this, "已关闭汉化，正在刷新原版页面", Toast.LENGTH_SHORT).show();
-            }
-        });
-        zhToggleBtn.setOnLongClickListener(v -> {
-            injectPatches(true);
-            return true;
-        });
-        btnRow.addView(zhToggleBtn, makeToolbarMargin());
+        topBar.addView(fsBtn, makeToolbarMargin());
 
         Button refreshBtn = makeToolbarPill("刷新", textPrimary, bgMain);
         refreshBtn.setOnClickListener(v -> {
             settingsPanel.setVisibility(View.GONE);
+            quotaPanel.setVisibility(View.GONE);
             webView.reload();
         });
-        btnRow.addView(refreshBtn, makeToolbarMargin());
+        topBar.addView(refreshBtn, makeToolbarMargin());
 
         Button settingsBtn = makeToolbarPill("设置", textPrimary, bgMain);
         settingsBtn.setOnClickListener(v -> {
@@ -335,7 +313,7 @@ public class MainActivity extends Activity {
                 accountsInput.setText(getAccountsRaw());
             }
         });
-        btnRow.addView(settingsBtn, makeToolbarMargin());
+        topBar.addView(settingsBtn, makeToolbarMargin());
 
         rootLayout.addView(topBar, new LinearLayout.LayoutParams(
                 LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT));
@@ -412,6 +390,19 @@ public class MainActivity extends Activity {
             }
 
             @Override
+            public void onAddGoogleAccount() {
+                quotaPanel.setVisibility(View.GONE);
+                loadTargetUrl(ADD_ACCOUNT_URL);
+            }
+
+            @Override
+            public void onOpenAccountSettings() {
+                quotaPanel.setVisibility(View.GONE);
+                accountsInput.setText(getAccountsRaw());
+                settingsPanel.setVisibility(View.VISIBLE);
+            }
+
+            @Override
             public String getQuotaUrl() {
                 return getSavedQuotaUrl();
             }
@@ -434,33 +425,69 @@ public class MainActivity extends Activity {
 
     private void rebuildQuickPromptChips(int textColor, int bgColor, int borderColor) {
         quickBarRow.removeAllViews();
+
+        // Built-in practical action chips
+        Button approveChip = makeQuickChip("✓ 一键批准", Color.parseColor("#15803D"),
+                isEffectiveDark() ? Color.parseColor("#052E16") : Color.parseColor("#DCFCE7"),
+                Color.parseColor("#16A34A"));
+        approveChip.setOnClickListener(v -> broadcastMessage("{\"type\":\"AG_QUICK_APPROVE\"}"));
+        quickBarRow.addView(approveChip, makeChipMargin());
+
+        Button bottomChip = makeQuickChip("↓ 滚到底部", Color.parseColor("#2563EB"),
+                isEffectiveDark() ? Color.parseColor("#1E293B") : Color.parseColor("#EFF6FF"),
+                Color.parseColor("#3B82F6"));
+        bottomChip.setOnClickListener(v -> broadcastMessage("{\"type\":\"AG_SCROLL_BOTTOM\"}"));
+        quickBarRow.addView(bottomChip, makeChipMargin());
+
         String[] items = getQuickPromptsRaw().split("[,，\\n]");
         for (String raw : items) {
             String p = raw.trim();
             if (p.isEmpty()) continue;
-            Button chip = new Button(this);
-            chip.setText(p);
-            chip.setTextColor(textColor);
-            chip.setTextSize(TypedValue.COMPLEX_UNIT_SP, 12);
-            chip.setAllCaps(false);
-            chip.setMinWidth(0);
-            chip.setMinimumWidth(0);
-            chip.setMinHeight(0);
-            chip.setMinimumHeight(0);
-            chip.setPadding(dp(10), dp(5), dp(10), dp(5));
-            GradientDrawable bg = new GradientDrawable();
-            bg.setColor(bgColor);
-            bg.setCornerRadius(dp(14));
-            bg.setStroke(dp(1), borderColor);
-            chip.setBackground(bg);
+            Button chip = makeQuickChip(p, textColor, bgColor, borderColor);
             chip.setOnClickListener(v -> {
-                String json = "{\"type\":\"AG_INJECT_PROMPT\",\"text\":" + JSONObject.quote(p) + "}";
+                copyToClipboard(p);
+                boolean autoSend = isQuickAutoSendEnabled();
+                String json = "{\"type\":\"AG_INJECT_PROMPT\",\"text\":" + JSONObject.quote(p)
+                        + ",\"autoSend\":" + autoSend + "}";
                 broadcastMessage(json);
             });
-            LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(
-                    LinearLayout.LayoutParams.WRAP_CONTENT, LinearLayout.LayoutParams.WRAP_CONTENT);
-            lp.rightMargin = dp(6);
-            quickBarRow.addView(chip, lp);
+            quickBarRow.addView(chip, makeChipMargin());
+        }
+    }
+
+    private Button makeQuickChip(String text, int textColor, int bgColor, int borderColor) {
+        Button chip = new Button(this);
+        chip.setText(text);
+        chip.setTextColor(textColor);
+        chip.setTextSize(TypedValue.COMPLEX_UNIT_SP, 12);
+        chip.setAllCaps(false);
+        chip.setMinWidth(0);
+        chip.setMinimumWidth(0);
+        chip.setMinHeight(0);
+        chip.setMinimumHeight(0);
+        chip.setPadding(dp(11), dp(5), dp(11), dp(5));
+        GradientDrawable bg = new GradientDrawable();
+        bg.setColor(bgColor);
+        bg.setCornerRadius(dp(14));
+        bg.setStroke(dp(1), borderColor);
+        chip.setBackground(bg);
+        return chip;
+    }
+
+    private LinearLayout.LayoutParams makeChipMargin() {
+        LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.WRAP_CONTENT, LinearLayout.LayoutParams.WRAP_CONTENT);
+        lp.rightMargin = dp(6);
+        return lp;
+    }
+
+    private void copyToClipboard(String text) {
+        try {
+            ClipboardManager cb = (ClipboardManager) getSystemService(Context.CLIPBOARD_SERVICE);
+            if (cb != null) {
+                cb.setPrimaryClip(ClipData.newPlainText("prompt", text));
+            }
+        } catch (Exception ignored) {
         }
     }
 
@@ -652,6 +679,22 @@ public class MainActivity extends Activity {
             zoomRow.addView(zb, makeToolbarMargin());
         }
         card2.addView(zoomRow, makeTopMargin(6));
+
+        card2.addView(makeSwitchRow("网页菜单实时汉化（6200+ 中文词条）", isZhEnabled(), textPrimary, checked -> {
+            prefs.edit().putBoolean(KEY_ZH_ENABLED, checked).apply();
+            syncDocumentStartScript();
+            if (checked) {
+                broadcastMessage("{\"type\":\"AG_ZH_SET\",\"enabled\":true}");
+                Toast.makeText(this, "已开启全框架中文汉化", Toast.LENGTH_SHORT).show();
+            } else {
+                broadcastMessage("{\"type\":\"AG_ZH_SET\",\"enabled\":false}");
+                webView.reload();
+                Toast.makeText(this, "已关闭汉化，正在刷新原版页面", Toast.LENGTH_SHORT).show();
+            }
+        }), makeTopMargin(10));
+
+        card2.addView(makeSwitchRow("快捷指令点击后直接自动发送", isQuickAutoSendEnabled(), textPrimary, checked ->
+                prefs.edit().putBoolean(KEY_QUICK_AUTO_SEND, checked).apply()), makeTopMargin(8));
 
         card2.addView(makeSwitchRow("任务完成 / 等待审批 通知+震动提醒", isNotifyEnabled(), textPrimary, checked -> {
             prefs.edit().putBoolean(KEY_NOTIFY_ENABLED, checked).apply();
@@ -1465,6 +1508,10 @@ public class MainActivity extends Activity {
 
     private boolean isZhEnabled() {
         return prefs.getBoolean(KEY_ZH_ENABLED, true);
+    }
+
+    private boolean isQuickAutoSendEnabled() {
+        return prefs.getBoolean(KEY_QUICK_AUTO_SEND, false);
     }
 
     private boolean isKeepScreenOn() {

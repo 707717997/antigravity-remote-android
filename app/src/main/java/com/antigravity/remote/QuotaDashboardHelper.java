@@ -26,6 +26,8 @@ public class QuotaDashboardHelper {
     public interface Callbacks {
         void onClose();
         void onSwitchToEmail(String email, String name);
+        void onAddGoogleAccount();
+        void onOpenAccountSettings();
         String getQuotaUrl();
         boolean isDarkTheme();
     }
@@ -66,13 +68,13 @@ public class QuotaDashboardHelper {
         header.setGravity(Gravity.CENTER_VERTICAL);
 
         TextView title = new TextView(activity);
-        title.setText("模型额度看板");
+        title.setText("账号与额度");
         title.setTextColor(textPrimary);
         title.setTextSize(TypedValue.COMPLEX_UNIT_SP, 20);
         title.setTypeface(Typeface.DEFAULT_BOLD);
         header.addView(title, new LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f));
 
-        Button refreshBtn = makePill("刷新额度", accentBlue, accentSoft);
+        Button refreshBtn = makePill("刷新", accentBlue, accentSoft);
         refreshBtn.setOnClickListener(v -> loadQuota());
         header.addView(refreshBtn);
 
@@ -86,7 +88,7 @@ public class QuotaDashboardHelper {
         wrapper.addView(header);
 
         statusSubtitle = new TextView(activity);
-        statusSubtitle.setText("点击「刷新额度」获取各账号最新模型余量");
+        statusSubtitle.setText("点击「刷新」获取各账号最新模型余量与电脑当前活跃账号");
         statusSubtitle.setTextColor(textSecondary);
         statusSubtitle.setTextSize(TypedValue.COMPLEX_UNIT_SP, 12.5f);
         LinearLayout.LayoutParams subLp = new LinearLayout.LayoutParams(
@@ -99,6 +101,27 @@ public class QuotaDashboardHelper {
         cardsContainer.setOrientation(LinearLayout.VERTICAL);
         wrapper.addView(cardsContainer, new LinearLayout.LayoutParams(
                 LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT));
+
+        // Account Management Footer Actions
+        LinearLayout footerRow = new LinearLayout(activity);
+        footerRow.setOrientation(LinearLayout.HORIZONTAL);
+        LinearLayout.LayoutParams flp = new LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT);
+        flp.topMargin = dp(8);
+
+        Button addAccBtn = makePill("➕ 登录新 Google 账号", accentBlue, accentSoft);
+        addAccBtn.setPadding(dp(14), dp(10), dp(14), dp(10));
+        addAccBtn.setOnClickListener(v -> callbacks.onAddGoogleAccount());
+        footerRow.addView(addAccBtn, new LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f));
+
+        Button editAccBtn = makePill("⚙ 管理账号列表", textPrimary, surface);
+        editAccBtn.setPadding(dp(14), dp(10), dp(14), dp(10));
+        editAccBtn.setOnClickListener(v -> callbacks.onOpenAccountSettings());
+        LinearLayout.LayoutParams ealp = new LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f);
+        ealp.leftMargin = dp(10);
+        footerRow.addView(editAccBtn, ealp);
+
+        wrapper.addView(footerRow, flp);
 
         return rootScroll;
     }
