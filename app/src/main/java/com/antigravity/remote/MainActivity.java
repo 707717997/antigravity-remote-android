@@ -233,19 +233,31 @@ public class MainActivity extends Activity {
         rootLayout.setOrientation(LinearLayout.VERTICAL);
         rootLayout.setBackgroundColor(bgMain);
 
-        // Top Toolbar
+        // Top Toolbar (single-line scrollable so title never wraps)
         topBar = new LinearLayout(this);
         topBar.setOrientation(LinearLayout.HORIZONTAL);
         topBar.setBackgroundColor(surface);
         topBar.setGravity(Gravity.CENTER_VERTICAL);
-        topBar.setPadding(dp(10), dp(7), dp(10), dp(7));
+        topBar.setPadding(dp(8), dp(6), dp(8), dp(6));
 
         titleView = new TextView(this);
         titleView.setText("反重力");
+        titleView.setSingleLine(true);
         titleView.setTextColor(textPrimary);
-        titleView.setTextSize(TypedValue.COMPLEX_UNIT_SP, 15);
+        titleView.setTextSize(TypedValue.COMPLEX_UNIT_SP, 14);
         titleView.setTypeface(Typeface.DEFAULT_BOLD);
-        topBar.addView(titleView, new LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f));
+        LinearLayout.LayoutParams titleLp = new LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.WRAP_CONTENT, LinearLayout.LayoutParams.WRAP_CONTENT);
+        titleLp.rightMargin = dp(6);
+        topBar.addView(titleView, titleLp);
+
+        HorizontalScrollView btnScroll = new HorizontalScrollView(this);
+        btnScroll.setHorizontalScrollBarEnabled(false);
+        LinearLayout btnRow = new LinearLayout(this);
+        btnRow.setOrientation(LinearLayout.HORIZONTAL);
+        btnRow.setGravity(Gravity.CENTER_VERTICAL | Gravity.END);
+        btnScroll.addView(btnRow);
+        topBar.addView(btnScroll, new LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f));
 
         Button quickToggleBtn = makeToolbarPill("快捷", textPrimary, bgMain);
         quickToggleBtn.setOnClickListener(v -> {
@@ -253,7 +265,7 @@ public class MainActivity extends Activity {
             quickBarScroll.setVisibility(show ? View.VISIBLE : View.GONE);
             prefs.edit().putBoolean(KEY_QUICK_BAR_VISIBLE, show).apply();
         });
-        topBar.addView(quickToggleBtn, makeToolbarMargin());
+        btnRow.addView(quickToggleBtn);
 
         Button quotaBtn = makeToolbarPill("额度", Color.parseColor("#0F766E"), accentSoft);
         quotaBtn.setOnClickListener(v -> {
@@ -261,15 +273,15 @@ public class MainActivity extends Activity {
             broadcastMessage("{\"type\":\"AG_OPEN_QUOTA\"}");
             Toast.makeText(this, "正在打开模型与额度面板...", Toast.LENGTH_SHORT).show();
         });
-        topBar.addView(quotaBtn, makeToolbarMargin());
+        btnRow.addView(quotaBtn, makeToolbarMargin());
 
         Button switchAccBtn = makeToolbarPill("切号", accentBlue, accentSoft);
         switchAccBtn.setOnClickListener(v -> showAccountSwitcherDialog());
-        topBar.addView(switchAccBtn, makeToolbarMargin());
+        btnRow.addView(switchAccBtn, makeToolbarMargin());
 
         Button fsBtn = makeToolbarPill("全屏", textPrimary, bgMain);
         fsBtn.setOnClickListener(v -> setFullscreenMode(true));
-        topBar.addView(fsBtn, makeToolbarMargin());
+        btnRow.addView(fsBtn, makeToolbarMargin());
 
         zhToggleBtn = makeToolbarPill(isZhEnabled() ? "汉:开" : "汉:关", accentBlue, accentSoft);
         zhToggleBtn.setOnClickListener(v -> {
@@ -290,14 +302,14 @@ public class MainActivity extends Activity {
             injectPatches(true);
             return true;
         });
-        topBar.addView(zhToggleBtn, makeToolbarMargin());
+        btnRow.addView(zhToggleBtn, makeToolbarMargin());
 
         Button refreshBtn = makeToolbarPill("刷新", textPrimary, bgMain);
         refreshBtn.setOnClickListener(v -> {
             settingsPanel.setVisibility(View.GONE);
             webView.reload();
         });
-        topBar.addView(refreshBtn, makeToolbarMargin());
+        btnRow.addView(refreshBtn, makeToolbarMargin());
 
         Button settingsBtn = makeToolbarPill("设置", textPrimary, bgMain);
         settingsBtn.setOnClickListener(v -> {
@@ -312,7 +324,7 @@ public class MainActivity extends Activity {
                 accountsInput.setText(getAccountsRaw());
             }
         });
-        topBar.addView(settingsBtn, makeToolbarMargin());
+        btnRow.addView(settingsBtn, makeToolbarMargin());
 
         rootLayout.addView(topBar, new LinearLayout.LayoutParams(
                 LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT));
@@ -913,6 +925,33 @@ public class MainActivity extends Activity {
         public void onInstanceConnected() {
             runOnUiThread(() -> autoFollowAttempts = 0);
         }
+
+        @JavascriptInterface
+        public void onAccountDetected(String email, String name) {
+            if (email == null || email.trim().isEmpty()) return;
+            runOnUiThread(() -> registerDetectedAccount(email.trim().toLowerCase(), name == null ? "" : name.trim()));
+        }
+    }
+
+    private void registerDetectedAccount(String email, String name) {
+        List<AccountEntry> list = getAccountsList();
+        for (int i = 0; i < list.size(); i++) {
+            if (email.equalsIgnoreCase(list.get(i).authUser)) {
+                prefs.edit().putInt(KEY_ACTIVE_ACCOUNT_IDX, i).apply();
+                return;
+            }
+        }
+        String label = !name.isEmpty() ? name : ("账号 " + (list.size() + 1));
+        String curRaw = getAccountsRaw();
+        String nextRaw = curRaw.isEmpty() ? (label + "|" + email) : (curRaw + "\n" + label + "|" + email);
+        prefs.edit()
+                .putString(KEY_ACCOUNTS, nextRaw)
+                .putInt(KEY_ACTIVE_ACCOUNT_IDX, list.size())
+                .apply();
+        if (accountsInput != null) {
+            accountsInput.setText(nextRaw);
+        }
+        Toast.makeText(this, "已自动收录账号：" + label + " (" + email + ")", Toast.LENGTH_LONG).show();
     }
 
     private void handleAutoFollowOnDisconnect() {

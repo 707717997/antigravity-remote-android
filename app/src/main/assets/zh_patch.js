@@ -511,6 +511,8 @@
           window.AndroidBridge.onInstanceDisconnected();
         } else if (payload.type === "AG_CONNECTED") {
           window.AndroidBridge.onInstanceConnected();
+        } else if (payload.type === "AG_ACCOUNT_DETECTED") {
+          window.AndroidBridge.onAccountDetected(payload.email || "", payload.name || "");
         }
       }
     } catch (e) {}
@@ -582,6 +584,8 @@
         window.AndroidBridge.onInstanceDisconnected();
       } else if (d.type === "AG_CONNECTED" && window === window.top && window.AndroidBridge) {
         window.AndroidBridge.onInstanceConnected();
+      } else if (d.type === "AG_ACCOUNT_DETECTED" && window === window.top && window.AndroidBridge) {
+        window.AndroidBridge.onAccountDetected(d.email || "", d.name || "");
       }
     } catch (e) {}
   });
@@ -590,8 +594,49 @@
   var disconnectReported = false;
   var workingSince = 0;
   var approvalNotified = false;
+  var lastDetectedEmail = "";
+
+  function detectActiveAccount() {
+    try {
+      var emailRe = /[a-zA-Z0-9._%+-]+@[a-zA-Z0-9.-]+\.[a-zA-Z]{2,}/;
+      var email = "";
+      var name = "";
+
+      if (location.hostname.indexOf("accounts.google.com") !== -1) {
+        var inp = document.querySelector("input[type='email'], input[name='identifier']");
+        if (inp && inp.value && emailRe.test(inp.value.trim())) {
+          email = inp.value.trim().toLowerCase();
+        }
+      } else {
+        var candidates = document.querySelectorAll("[aria-label*='@'], [title*='@'], a[href*='SignOutOptions'], button[aria-label*='Google']");
+        for (var i = 0; i < candidates.length; i++) {
+          var lbl = (candidates[i].getAttribute("aria-label") || candidates[i].getAttribute("title") || "").trim();
+          var m = emailRe.exec(lbl);
+          if (m) {
+            email = m[0].toLowerCase();
+            var nm = lbl.replace(/Google\s*(Account|账号)[:：]?\s*/i, "").replace(m[0], "").replace(/[()（）\n\r]/g, " ").trim();
+            if (nm && nm.length <= 24) name = nm;
+            break;
+          }
+        }
+        if (!email && document.body) {
+          var qm = /[?&]authuser=([^&]+)/i.exec(location.search || "");
+          if (qm) {
+            var dec = decodeURIComponent(qm[1]);
+            if (emailRe.test(dec)) email = dec.toLowerCase();
+          }
+        }
+      }
+
+      if (email && email !== lastDetectedEmail) {
+        lastDetectedEmail = email;
+        postToTop({ type: "AG_ACCOUNT_DETECTED", email: email, name: name });
+      }
+    } catch (e) {}
+  }
 
   function checkHealthAndAlerts() {
+    detectActiveAccount();
     try {
       if (!document.body) return;
       var txt = document.body.innerText || "";
