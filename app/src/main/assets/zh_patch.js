@@ -507,6 +507,10 @@
           window.AndroidBridge.notify(payload.title || "反重力远程", payload.body || "");
         } else if (payload.type === "AG_TOAST") {
           window.AndroidBridge.toast(payload.text || "");
+        } else if (payload.type === "AG_DISCONNECTED") {
+          window.AndroidBridge.onInstanceDisconnected();
+        } else if (payload.type === "AG_CONNECTED") {
+          window.AndroidBridge.onInstanceConnected();
         }
       }
     } catch (e) {}
@@ -574,11 +578,16 @@
         window.AndroidBridge.toast(d.text || "");
       } else if (d.type === "AG_INSTALL_APK" && window === window.top && window.AndroidBridge) {
         window.AndroidBridge.installApk(d.url || "");
+      } else if (d.type === "AG_DISCONNECTED" && window === window.top && window.AndroidBridge) {
+        window.AndroidBridge.onInstanceDisconnected();
+      } else if (d.type === "AG_CONNECTED" && window === window.top && window.AndroidBridge) {
+        window.AndroidBridge.onInstanceConnected();
       }
     } catch (e) {}
   });
 
   var disconnectSince = 0;
+  var disconnectReported = false;
   var workingSince = 0;
   var approvalNotified = false;
 
@@ -593,15 +602,24 @@
       if (isStuck) {
         if (!disconnectSince) disconnectSince = Date.now();
         var elapsed = Date.now() - disconnectSince;
+        if (elapsed >= 7000 && !disconnectReported) {
+          disconnectReported = true;
+          postToTop({ type: "AG_DISCONNECTED" });
+        }
         if (elapsed > 10000 && elapsed < 12500) {
           try { window.dispatchEvent(new Event("online")); } catch (e) {}
-        } else if (elapsed >= 18000) {
+        } else if (elapsed >= 20000) {
           disconnectSince = 0;
+          disconnectReported = false;
           postToTop({ type: "AG_NEED_RELOAD" });
           if (window === window.top) location.reload();
         }
       } else {
+        if (disconnectSince > 0 || disconnectReported) {
+          postToTop({ type: "AG_CONNECTED" });
+        }
         disconnectSince = 0;
+        disconnectReported = false;
       }
 
       var hasStopBtn = !!document.querySelector("button[aria-label='Stop'], button[aria-label='停止']");

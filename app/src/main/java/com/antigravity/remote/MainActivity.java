@@ -3,6 +3,7 @@ package com.antigravity.remote;
 import android.Manifest;
 import android.annotation.SuppressLint;
 import android.app.Activity;
+import android.app.AlertDialog;
 import android.app.Notification;
 import android.app.NotificationChannel;
 import android.app.NotificationManager;
@@ -67,8 +68,10 @@ import java.io.InputStreamReader;
 import java.net.HttpURLConnection;
 import java.net.URL;
 import java.nio.charset.StandardCharsets;
+import java.util.ArrayList;
 import java.util.Collections;
 import java.util.HashMap;
+import java.util.List;
 import java.util.Map;
 
 public class MainActivity extends Activity {
@@ -86,8 +89,14 @@ public class MainActivity extends Activity {
     private static final String KEY_TEXT_ZOOM = "text_zoom";
     private static final String KEY_QUICK_BAR_VISIBLE = "quick_bar_visible";
     private static final String KEY_QUICK_PROMPTS = "quick_prompts";
+    private static final String KEY_ACCOUNTS = "google_accounts";
+    private static final String KEY_ACTIVE_ACCOUNT_IDX = "active_account_idx";
+    private static final String KEY_AUTO_FOLLOW_ACCOUNT = "auto_follow_account";
 
     private static final String DEFAULT_URL = "https://antigravity.google.com";
+    private static final String DEFAULT_ACCOUNTS = "主号|adamsalex7799@gmail.com";
+    private static final String ADD_ACCOUNT_URL =
+            "https://accounts.google.com/AddSession?continue=https://antigravity.google.com/";
     private static final String DEFAULT_UPDATE_URL =
             "https://api.github.com/repos/707717997/antigravity-remote-android/releases/latest";
     private static final String HOT_ZH_URL =
@@ -135,6 +144,7 @@ public class MainActivity extends Activity {
     private EditText bookmark2Input;
     private EditText updateUrlInput;
     private EditText promptsInput;
+    private EditText accountsInput;
     private Button zhToggleBtn;
     private TextView titleView;
 
@@ -144,7 +154,18 @@ public class MainActivity extends Activity {
     private ConnectivityManager.NetworkCallback networkCallback;
     private long lastNetworkReconnectMs = 0L;
     private long lastNotifyMs = 0L;
+    private long lastAutoFollowMs = 0L;
+    private int autoFollowAttempts = 0;
     private boolean isFullscreen = false;
+
+    private static class AccountEntry {
+        final String label;
+        final String authUser;
+        AccountEntry(String label, String authUser) {
+            this.label = label;
+            this.authUser = authUser;
+        }
+    }
 
     @Override
     protected void onCreate(Bundle savedInstanceState) {
@@ -157,7 +178,7 @@ public class MainActivity extends Activity {
         applySystemBarsAndKeepAwake();
         setContentView(buildUi());
         registerNetworkMonitor();
-        loadTargetUrl(getSavedUrl());
+        loadTargetUrl(buildCurrentLaunchUrl());
 
         if (isAutoCheckUpdateEnabled()) {
             String feed = getSavedUpdateUrl();
@@ -242,6 +263,10 @@ public class MainActivity extends Activity {
         });
         topBar.addView(quotaBtn, makeToolbarMargin());
 
+        Button switchAccBtn = makeToolbarPill("切号", accentBlue, accentSoft);
+        switchAccBtn.setOnClickListener(v -> showAccountSwitcherDialog());
+        topBar.addView(switchAccBtn, makeToolbarMargin());
+
         Button fsBtn = makeToolbarPill("全屏", textPrimary, bgMain);
         fsBtn.setOnClickListener(v -> setFullscreenMode(true));
         topBar.addView(fsBtn, makeToolbarMargin());
@@ -284,6 +309,7 @@ public class MainActivity extends Activity {
                 bookmark2Input.setText(prefs.getString(KEY_BOOKMARK_2, ""));
                 updateUrlInput.setText(getSavedUpdateUrl());
                 promptsInput.setText(getQuickPromptsRaw());
+                accountsInput.setText(getAccountsRaw());
             }
         });
         topBar.addView(settingsBtn, makeToolbarMargin());
@@ -494,6 +520,39 @@ public class MainActivity extends Activity {
 
         container.addView(card1, new LinearLayout.LayoutParams(
                 LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT));
+
+        // Card 1.5: Multi-Account & Auto-Follow
+        LinearLayout accCard = makeCard(surface, border);
+        accCard.addView(makeSectionTitle("多账号一键切号与自动跟切", textPrimary));
+        accCard.addView(makeLabel("每行填一个账号（格式：别名|邮箱 或直接填邮箱），先点下方「登录新账号」把各账号登录一次后即可 1 秒免密切换。", textSecondary), makeTopMargin(6));
+
+        accountsInput = makeInput(getAccountsRaw(), "主号|a@gmail.com\n副号1|b@gmail.com", bgMain, border, textPrimary, textSecondary);
+        accountsInput.setSingleLine(false);
+        accountsInput.setMinLines(3);
+        accountsInput.setMaxLines(6);
+        accountsInput.setInputType(InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_FLAG_MULTI_LINE);
+        accCard.addView(accountsInput, makeTopMargin(8));
+
+        accCard.addView(makeSwitchRow("电脑切号时自动跟切（断连自动尝试下一账号）", isAutoFollowAccountEnabled(), textPrimary, checked ->
+                prefs.edit().putBoolean(KEY_AUTO_FOLLOW_ACCOUNT, checked).apply()), makeTopMargin(10));
+
+        Button saveAccBtn = makeSolidButton("保存账号列表", Color.WHITE, accentBlue);
+        saveAccBtn.setOnClickListener(v -> {
+            saveAllSettings();
+            Toast.makeText(this, "已保存 " + getAccountsList().size() + " 个账号，可点顶部「切号」一键切换", Toast.LENGTH_SHORT).show();
+        });
+        accCard.addView(saveAccBtn, makeTopMargin(10));
+
+        Button addLoginBtn = makeOutlineButton("➕ 登录新的 Google 账号到本应用", accentBlue, border);
+        addLoginBtn.setOnClickListener(v -> {
+            saveAllSettings();
+            settingsPanel.setVisibility(View.GONE);
+            loadTargetUrl(ADD_ACCOUNT_URL);
+            Toast.makeText(this, "登录完成后，可在设置中把该邮箱加入账号列表", Toast.LENGTH_LONG).show();
+        });
+        accCard.addView(addLoginBtn, makeTopMargin(8));
+
+        container.addView(accCard, makeTopMargin(14));
 
         // Card 2: Display, Alerts & Quick Prompts
         LinearLayout card2 = makeCard(surface, border);
@@ -844,6 +903,130 @@ public class MainActivity extends Activity {
             if (url == null || url.trim().isEmpty()) return;
             runOnUiThread(() -> AppUpdater.startDownloadAndInstall(MainActivity.this, url.trim()));
         }
+
+        @JavascriptInterface
+        public void onInstanceDisconnected() {
+            runOnUiThread(() -> handleAutoFollowOnDisconnect());
+        }
+
+        @JavascriptInterface
+        public void onInstanceConnected() {
+            runOnUiThread(() -> autoFollowAttempts = 0);
+        }
+    }
+
+    private void handleAutoFollowOnDisconnect() {
+        if (!isAutoFollowAccountEnabled()) return;
+        List<AccountEntry> list = getAccountsList();
+        if (list.size() < 2) return;
+        long now = System.currentTimeMillis();
+        if (now - lastAutoFollowMs < 12000) return;
+        if (autoFollowAttempts >= list.size() - 1) return;
+
+        lastAutoFollowMs = now;
+        autoFollowAttempts++;
+        int nextIdx = (getActiveAccountIdx() + 1) % list.size();
+        switchToAccount(nextIdx, true);
+    }
+
+    private void showAccountSwitcherDialog() {
+        List<AccountEntry> list = getAccountsList();
+        int curIdx = getActiveAccountIdx();
+        String[] labels = new String[list.size() + 2];
+        for (int i = 0; i < list.size(); i++) {
+            AccountEntry e = list.get(i);
+            String mark = (i == curIdx) ? " ✓ 当前" : "";
+            labels[i] = e.label + " (" + e.authUser + ")" + mark;
+        }
+        labels[list.size()] = "➕ 登录新的 Google 账号";
+        labels[list.size() + 1] = "⚙ 编辑多账号列表";
+
+        int dlgTheme = isEffectiveDark()
+                ? android.R.style.Theme_Material_Dialog_Alert
+                : android.R.style.Theme_Material_Light_Dialog_Alert;
+
+        new AlertDialog.Builder(this, dlgTheme)
+                .setTitle("切换 Antigravity 账号")
+                .setItems(labels, (d, which) -> {
+                    if (which < list.size()) {
+                        autoFollowAttempts = 0;
+                        switchToAccount(which, false);
+                    } else if (which == list.size()) {
+                        settingsPanel.setVisibility(View.GONE);
+                        loadTargetUrl(ADD_ACCOUNT_URL);
+                    } else {
+                        accountsInput.setText(getAccountsRaw());
+                        settingsPanel.setVisibility(View.VISIBLE);
+                    }
+                })
+                .setNegativeButton("取消", null)
+                .show();
+    }
+
+    private void switchToAccount(int idx, boolean isAuto) {
+        List<AccountEntry> list = getAccountsList();
+        if (list.isEmpty()) return;
+        if (idx < 0 || idx >= list.size()) idx = 0;
+        prefs.edit().putInt(KEY_ACTIVE_ACCOUNT_IDX, idx).apply();
+        AccountEntry acc = list.get(idx);
+        String url = buildUrlForAccount(getSavedUrl(), acc.authUser);
+        settingsPanel.setVisibility(View.GONE);
+        loadTargetUrl(url);
+        String msg = isAuto
+                ? "检测到电脑端断开，自动跟切账号：" + acc.label
+                : "正在切换到账号：" + acc.label;
+        Toast.makeText(this, msg, Toast.LENGTH_SHORT).show();
+    }
+
+    private String buildCurrentLaunchUrl() {
+        String base = getSavedUrl();
+        List<AccountEntry> list = getAccountsList();
+        if (list.size() <= 1) return base;
+        int idx = getActiveAccountIdx();
+        if (idx < 0 || idx >= list.size()) idx = 0;
+        return buildUrlForAccount(base, list.get(idx).authUser);
+    }
+
+    private String buildUrlForAccount(String baseUrl, String authUser) {
+        if (authUser == null || authUser.trim().isEmpty()) return baseUrl;
+        if (baseUrl == null || !baseUrl.contains("antigravity.google.com")) return baseUrl;
+        try {
+            Uri uri = Uri.parse(baseUrl);
+            Uri.Builder b = uri.buildUpon().clearQuery();
+            for (String key : uri.getQueryParameterNames()) {
+                if (!"authuser".equalsIgnoreCase(key)) {
+                    b.appendQueryParameter(key, uri.getQueryParameter(key));
+                }
+            }
+            b.appendQueryParameter("authuser", authUser.trim());
+            return b.build().toString();
+        } catch (Exception e) {
+            return DEFAULT_URL + "/?authuser=" + Uri.encode(authUser.trim());
+        }
+    }
+
+    private List<AccountEntry> getAccountsList() {
+        List<AccountEntry> res = new ArrayList<>();
+        String raw = getAccountsRaw();
+        String[] lines = raw.split("\\r?\\n");
+        int idx = 1;
+        for (String line : lines) {
+            String t = line.trim();
+            if (t.isEmpty()) continue;
+            if (t.contains("|")) {
+                String[] parts = t.split("\\|", 2);
+                String lbl = parts[0].trim();
+                String au = parts[1].trim();
+                if (!au.isEmpty()) {
+                    res.add(new AccountEntry(lbl.isEmpty() ? ("账号 " + idx) : lbl, au));
+                    idx++;
+                }
+            } else {
+                res.add(new AccountEntry("账号 " + idx, t));
+                idx++;
+            }
+        }
+        return res;
     }
 
     private void createNotificationChannel() {
@@ -1127,6 +1310,10 @@ public class MainActivity extends Activity {
         ed.putString(KEY_UPDATE_URL, updateUrlInput.getText().toString().trim());
         String pr = promptsInput.getText().toString().trim();
         ed.putString(KEY_QUICK_PROMPTS, pr.isEmpty() ? DEFAULT_PROMPTS : pr);
+        if (accountsInput != null) {
+            String acc = accountsInput.getText().toString().trim();
+            ed.putString(KEY_ACCOUNTS, acc.isEmpty() ? DEFAULT_ACCOUNTS : acc);
+        }
         ed.apply();
     }
 
@@ -1150,6 +1337,19 @@ public class MainActivity extends Activity {
     private String getQuickPromptsRaw() {
         String saved = prefs.getString(KEY_QUICK_PROMPTS, DEFAULT_PROMPTS);
         return (saved == null || saved.trim().isEmpty()) ? DEFAULT_PROMPTS : saved.trim();
+    }
+
+    private String getAccountsRaw() {
+        String saved = prefs.getString(KEY_ACCOUNTS, DEFAULT_ACCOUNTS);
+        return (saved == null || saved.trim().isEmpty()) ? DEFAULT_ACCOUNTS : saved.trim();
+    }
+
+    private int getActiveAccountIdx() {
+        return prefs.getInt(KEY_ACTIVE_ACCOUNT_IDX, 0);
+    }
+
+    private boolean isAutoFollowAccountEnabled() {
+        return prefs.getBoolean(KEY_AUTO_FOLLOW_ACCOUNT, true);
     }
 
     private String getThemeMode() {
