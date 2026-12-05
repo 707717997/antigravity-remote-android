@@ -7,3 +7,5 @@ local.properties
 *.apk
 *.bin
 update.json
+quota_gist_config.json
+quota_public.json

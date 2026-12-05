@@ -2,6 +2,13 @@ plugins {
     id 'com.android.application'
 }
 
+def localProps = new Properties()
+def localPropsFile = rootProject.file('local.properties')
+if (localPropsFile.exists()) {
+    localPropsFile.withInputStream { localProps.load(it) }
+}
+def defaultQuotaUrl = localProps.getProperty('quota.url', '')
+
 android {
     namespace 'com.antigravity.remote'
     compileSdk 34
@@ -10,8 +17,13 @@ android {
         applicationId "com.antigravity.remote"
         minSdk 26
         targetSdk 34
-        versionCode 14
-        versionName "1.5.3"
+        versionCode 15
+        versionName "1.6.0"
+        buildConfigField "String", "DEFAULT_QUOTA_URL", "\"${defaultQuotaUrl}\""
+    }
+
+    buildFeatures {
+        buildConfig true
     }
 
     signingConfigs {

@@ -92,6 +92,7 @@ public class MainActivity extends Activity {
     private static final String KEY_ACCOUNTS = "google_accounts";
     private static final String KEY_ACTIVE_ACCOUNT_IDX = "active_account_idx";
     private static final String KEY_AUTO_FOLLOW_ACCOUNT = "auto_follow_account";
+    private static final String KEY_QUOTA_URL = "quota_feed_url";
 
     private static final String DEFAULT_URL = "https://antigravity.google.com";
     private static final String DEFAULT_ACCOUNTS = "主号|adamsalex7799@gmail.com";
@@ -139,10 +140,13 @@ public class MainActivity extends Activity {
     private WebView webView;
     private ProgressBar progressBar;
     private ScrollView settingsPanel;
+    private ScrollView quotaPanel;
+    private QuotaDashboardHelper quotaHelper;
     private EditText urlInput;
     private EditText bookmark1Input;
     private EditText bookmark2Input;
     private EditText updateUrlInput;
+    private EditText quotaUrlInput;
     private EditText promptsInput;
     private EditText accountsInput;
     private Button zhToggleBtn;
@@ -269,9 +273,14 @@ public class MainActivity extends Activity {
 
         Button quotaBtn = makeToolbarPill("额度", Color.parseColor("#0F766E"), accentSoft);
         quotaBtn.setOnClickListener(v -> {
+            boolean showing = quotaPanel.getVisibility() == View.VISIBLE;
             settingsPanel.setVisibility(View.GONE);
-            broadcastMessage("{\"type\":\"AG_OPEN_QUOTA\"}");
-            Toast.makeText(this, "正在打开模型与额度面板...", Toast.LENGTH_SHORT).show();
+            if (showing) {
+                quotaPanel.setVisibility(View.GONE);
+            } else {
+                quotaPanel.setVisibility(View.VISIBLE);
+                quotaHelper.loadQuota();
+            }
         });
         btnRow.addView(quotaBtn, makeToolbarMargin());
 
@@ -313,6 +322,7 @@ public class MainActivity extends Activity {
 
         Button settingsBtn = makeToolbarPill("设置", textPrimary, bgMain);
         settingsBtn.setOnClickListener(v -> {
+            quotaPanel.setVisibility(View.GONE);
             boolean showing = settingsPanel.getVisibility() == View.VISIBLE;
             settingsPanel.setVisibility(showing ? View.GONE : View.VISIBLE);
             if (!showing) {
@@ -320,6 +330,7 @@ public class MainActivity extends Activity {
                 bookmark1Input.setText(prefs.getString(KEY_BOOKMARK_1, ""));
                 bookmark2Input.setText(prefs.getString(KEY_BOOKMARK_2, ""));
                 updateUrlInput.setText(getSavedUpdateUrl());
+                quotaUrlInput.setText(getSavedQuotaUrl());
                 promptsInput.setText(getQuickPromptsRaw());
                 accountsInput.setText(getAccountsRaw());
             }
@@ -376,6 +387,43 @@ public class MainActivity extends Activity {
         settingsPanel = buildSettingsPanel(bgMain, surface, border, accentBlue, accentSoft, textPrimary, textSecondary);
         settingsPanel.setVisibility(View.GONE);
         contentFrame.addView(settingsPanel, new FrameLayout.LayoutParams(
+                FrameLayout.LayoutParams.MATCH_PARENT, FrameLayout.LayoutParams.MATCH_PARENT));
+
+        quotaHelper = new QuotaDashboardHelper(this, new QuotaDashboardHelper.Callbacks() {
+            @Override
+            public void onClose() {
+                quotaPanel.setVisibility(View.GONE);
+            }
+
+            @Override
+            public void onSwitchToEmail(String email, String name) {
+                if (email == null || email.trim().isEmpty()) return;
+                registerDetectedAccount(email.trim().toLowerCase(), name == null ? "" : name.trim());
+                List<AccountEntry> list = getAccountsList();
+                int idx = 0;
+                for (int i = 0; i < list.size(); i++) {
+                    if (email.trim().equalsIgnoreCase(list.get(i).authUser)) {
+                        idx = i;
+                        break;
+                    }
+                }
+                quotaPanel.setVisibility(View.GONE);
+                switchToAccount(idx, false);
+            }
+
+            @Override
+            public String getQuotaUrl() {
+                return getSavedQuotaUrl();
+            }
+
+            @Override
+            public boolean isDarkTheme() {
+                return isEffectiveDark();
+            }
+        });
+        quotaPanel = quotaHelper.buildView();
+        quotaPanel.setVisibility(View.GONE);
+        contentFrame.addView(quotaPanel, new FrameLayout.LayoutParams(
                 FrameLayout.LayoutParams.MATCH_PARENT, FrameLayout.LayoutParams.MATCH_PARENT));
 
         rootLayout.addView(contentFrame, new LinearLayout.LayoutParams(
@@ -652,6 +700,10 @@ public class MainActivity extends Activity {
         card3.addView(makeLabel("APK 更新源地址（GitHub Releases API 或 update.json）", textSecondary), makeTopMargin(10));
         updateUrlInput = makeInput(getSavedUpdateUrl(), DEFAULT_UPDATE_URL, bgMain, border, textPrimary, textSecondary);
         card3.addView(updateUrlInput, makeTopMargin(4));
+
+        card3.addView(makeLabel("模型额度同步源地址（Gist / JSON）", textSecondary), makeTopMargin(10));
+        quotaUrlInput = makeInput(getSavedQuotaUrl(), "https://gist.githubusercontent.com/.../quota_public.json", bgMain, border, textPrimary, textSecondary);
+        card3.addView(quotaUrlInput, makeTopMargin(4));
 
         card3.addView(makeSwitchRow("启动时自动检查 APK 更新", isAutoCheckUpdateEnabled(), textPrimary, checked ->
                 prefs.edit().putBoolean(KEY_AUTO_CHECK_UPDATE, checked).apply()), makeTopMargin(10));
@@ -1325,6 +1377,10 @@ public class MainActivity extends Activity {
 
     @Override
     public void onBackPressed() {
+        if (quotaPanel != null && quotaPanel.getVisibility() == View.VISIBLE) {
+            quotaPanel.setVisibility(View.GONE);
+            return;
+        }
         if (settingsPanel.getVisibility() == View.VISIBLE) {
             saveAllSettings();
             settingsPanel.setVisibility(View.GONE);
@@ -1347,6 +1403,9 @@ public class MainActivity extends Activity {
         ed.putString(KEY_BOOKMARK_1, bookmark1Input.getText().toString().trim());
         ed.putString(KEY_BOOKMARK_2, bookmark2Input.getText().toString().trim());
         ed.putString(KEY_UPDATE_URL, updateUrlInput.getText().toString().trim());
+        if (quotaUrlInput != null) {
+            ed.putString(KEY_QUOTA_URL, quotaUrlInput.getText().toString().trim());
+        }
         String pr = promptsInput.getText().toString().trim();
         ed.putString(KEY_QUICK_PROMPTS, pr.isEmpty() ? DEFAULT_PROMPTS : pr);
         if (accountsInput != null) {
@@ -1371,6 +1430,11 @@ public class MainActivity extends Activity {
     private String getSavedUpdateUrl() {
         String saved = prefs.getString(KEY_UPDATE_URL, DEFAULT_UPDATE_URL);
         return (saved == null || saved.trim().isEmpty()) ? DEFAULT_UPDATE_URL : saved.trim();
+    }
+
+    private String getSavedQuotaUrl() {
+        String saved = prefs.getString(KEY_QUOTA_URL, BuildConfig.DEFAULT_QUOTA_URL);
+        return (saved == null || saved.trim().isEmpty()) ? BuildConfig.DEFAULT_QUOTA_URL : saved.trim();
     }
 
     private String getQuickPromptsRaw() {
