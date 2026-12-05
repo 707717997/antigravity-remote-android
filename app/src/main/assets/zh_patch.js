@@ -111,6 +111,8 @@
     "Connecting...": "连接中...",
     "Connecting to instance...": "正在连接到电脑实例...",
     "Instance disconnected": "实例连接已断开",
+    "This instance is no longer connected. Pick another one to continue.": "当前电脑实例已断开连接，请选择其他在线实例继续。",
+    "Go to Instance Selector": "返回实例选择页",
     "Waiting for connection or Wi-Fi to resume...": "等待网络恢复并自动重连...",
     "Disconnected": "已断开",
     "Reconnect": "重新连接",
@@ -644,7 +646,16 @@
         || txt.indexOf("Instance disconnected") !== -1
         || txt.indexOf("正在连接到电脑实例") !== -1
         || txt.indexOf("Connecting to instance") !== -1;
-      if (isStuck) {
+      var hasSelectorBtn = txt.indexOf("返回实例选择页") !== -1 || txt.indexOf("Go to Instance Selector") !== -1;
+      if (hasSelectorBtn) {
+        if (!disconnectSince) disconnectSince = Date.now();
+        if (Date.now() - disconnectSince >= 3500) {
+          disconnectSince = 0;
+          if (!clickByTextOrAria(["返回实例选择页", "Go to Instance Selector"])) {
+            postToTop({ type: "AG_DISCONNECTED" });
+          }
+        }
+      } else if (isStuck) {
         if (!disconnectSince) disconnectSince = Date.now();
         var elapsed = Date.now() - disconnectSince;
         if (elapsed >= 7000 && !disconnectReported) {

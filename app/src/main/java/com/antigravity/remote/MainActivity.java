@@ -1388,7 +1388,7 @@ public class MainActivity extends Activity {
     }
 
     private boolean isAutoFollowAccountEnabled() {
-        return prefs.getBoolean(KEY_AUTO_FOLLOW_ACCOUNT, true);
+        return prefs.getBoolean(KEY_AUTO_FOLLOW_ACCOUNT, false);
     }
 
     private String getThemeMode() {
