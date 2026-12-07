@@ -1,0 +1,6 @@
+{
+  "versionCode": 19,
+  "versionName": "1.7.2",
+  "apkUrl": "https://github.com/707717997/antigravity-remote-android/releases/download/v1.7.2/AntigravityRemote-v1.7.2.apk",
+  "changelog": "1. 自动更新改用无频控的 GitHub Raw CDN (update.json)，彻底解决共享 VPN 触发 GitHub API 403 限流导致检查更新失败的问题\n2. 彻底移除 DOM 误抓号与自动切号，自动清理历史错误缓存"
+}

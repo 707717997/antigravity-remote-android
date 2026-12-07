@@ -102,7 +102,7 @@ public class MainActivity extends Activity {
     private static final String ADD_ACCOUNT_URL =
             "https://accounts.google.com/AddSession?continue=https://antigravity.google.com/";
     private static final String DEFAULT_UPDATE_URL =
-            "https://api.github.com/repos/707717997/antigravity-remote-android/releases/latest";
+            "https://raw.githubusercontent.com/707717997/antigravity-remote-android/main/update.json";
     private static final String HOT_ZH_URL =
             "https://raw.githubusercontent.com/707717997/antigravity-remote-android/main/app/src/main/assets/zh_patch.js";
     private static final String DEFAULT_PROMPTS =
@@ -179,12 +179,16 @@ public class MainActivity extends Activity {
         super.onCreate(savedInstanceState);
 
         prefs = getSharedPreferences(PREFS_NAME, MODE_PRIVATE);
-        if (!prefs.getBoolean("migrated_clean_v171", false)) {
-            prefs.edit()
-                    .putBoolean(KEY_AUTO_FOLLOW_ACCOUNT, false)
+        if (!prefs.getBoolean("migrated_clean_v172", false)) {
+            String curFeed = prefs.getString(KEY_UPDATE_URL, "");
+            SharedPreferences.Editor med = prefs.edit();
+            if (curFeed != null && curFeed.contains("api.github.com/repos/707717997/antigravity-remote-android")) {
+                med.putString(KEY_UPDATE_URL, DEFAULT_UPDATE_URL);
+            }
+            med.putBoolean(KEY_AUTO_FOLLOW_ACCOUNT, false)
                     .remove(KEY_ACCOUNTS)
                     .remove(KEY_ACTIVE_ACCOUNT_IDX)
-                    .putBoolean("migrated_clean_v171", true)
+                    .putBoolean("migrated_clean_v172", true)
                     .apply();
         }
         zhPatchScript = loadBestZhScript();

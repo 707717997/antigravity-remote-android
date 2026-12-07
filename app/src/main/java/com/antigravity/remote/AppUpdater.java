@@ -71,7 +71,16 @@ public class AppUpdater {
 
         new Thread(() -> {
             try {
-                String jsonStr = fetchString(trimmedUrl);
+                String jsonStr;
+                try {
+                    jsonStr = fetchString(trimmedUrl);
+                } catch (Exception firstErr) {
+                    if (trimmedUrl.contains("api.github.com/repos/707717997/antigravity-remote-android")) {
+                        jsonStr = fetchString("https://raw.githubusercontent.com/707717997/antigravity-remote-android/main/update.json");
+                    } else {
+                        throw firstErr;
+                    }
+                }
                 UpdateInfo info = parseUpdateJson(jsonStr);
                 if (info == null || info.apkUrl == null || info.apkUrl.isEmpty()) {
                     if (!silent) {
