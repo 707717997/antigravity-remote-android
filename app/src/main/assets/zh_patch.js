@@ -442,52 +442,10 @@
   });
 
   var disconnectSince = 0;
-  var disconnectReported = false;
   var workingSince = 0;
   var approvalNotified = false;
-  var lastDetectedEmail = "";
-
-  function detectActiveAccount() {
-    try {
-      var emailRe = /[a-zA-Z0-9._%+-]+@[a-zA-Z0-9.-]+\.[a-zA-Z]{2,}/;
-      var email = "";
-      var name = "";
-
-      if (location.hostname.indexOf("accounts.google.com") !== -1) {
-        var inp = document.querySelector("input[type='email'], input[name='identifier']");
-        if (inp && inp.value && emailRe.test(inp.value.trim())) {
-          email = inp.value.trim().toLowerCase();
-        }
-      } else {
-        var candidates = document.querySelectorAll("[aria-label*='@'], [title*='@'], a[href*='SignOutOptions'], button[aria-label*='Google']");
-        for (var i = 0; i < candidates.length; i++) {
-          var lbl = (candidates[i].getAttribute("aria-label") || candidates[i].getAttribute("title") || "").trim();
-          var m = emailRe.exec(lbl);
-          if (m) {
-            email = m[0].toLowerCase();
-            var nm = lbl.replace(/Google\s*(Account|账号)[:：]?\s*/i, "").replace(m[0], "").replace(/[()（）\n\r]/g, " ").trim();
-            if (nm && nm.length <= 24) name = nm;
-            break;
-          }
-        }
-        if (!email && document.body) {
-          var qm = /[?&]authuser=([^&]+)/i.exec(location.search || "");
-          if (qm) {
-            var dec = decodeURIComponent(qm[1]);
-            if (emailRe.test(dec)) email = dec.toLowerCase();
-          }
-        }
-      }
-
-      if (email && email !== lastDetectedEmail) {
-        lastDetectedEmail = email;
-        postToTop({ type: "AG_ACCOUNT_DETECTED", email: email, name: name });
-      }
-    } catch (e) {}
-  }
 
   function checkHealthAndAlerts() {
-    detectActiveAccount();
     try {
       if (!document.body) return;
       var txt = document.body.innerText || "";
@@ -500,31 +458,20 @@
         if (!disconnectSince) disconnectSince = Date.now();
         if (Date.now() - disconnectSince >= 3500) {
           disconnectSince = 0;
-          if (!clickByTextOrAria(["返回实例选择页", "Go to Instance Selector"])) {
-            postToTop({ type: "AG_DISCONNECTED" });
-          }
+          clickByTextOrAria(["返回实例选择页", "Go to Instance Selector"]);
         }
       } else if (isStuck) {
         if (!disconnectSince) disconnectSince = Date.now();
         var elapsed = Date.now() - disconnectSince;
-        if (elapsed >= 7000 && !disconnectReported) {
-          disconnectReported = true;
-          postToTop({ type: "AG_DISCONNECTED" });
-        }
         if (elapsed > 10000 && elapsed < 12500) {
           try { window.dispatchEvent(new Event("online")); } catch (e) {}
         } else if (elapsed >= 20000) {
           disconnectSince = 0;
-          disconnectReported = false;
           postToTop({ type: "AG_NEED_RELOAD" });
           if (window === window.top) location.reload();
         }
       } else {
-        if (disconnectSince > 0 || disconnectReported) {
-          postToTop({ type: "AG_CONNECTED" });
-        }
         disconnectSince = 0;
-        disconnectReported = false;
       }
 
       var hasStopBtn = !!document.querySelector("button[aria-label='Stop'], button[aria-label='停止']");

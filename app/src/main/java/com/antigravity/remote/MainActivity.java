@@ -179,13 +179,21 @@ public class MainActivity extends Activity {
         super.onCreate(savedInstanceState);
 
         prefs = getSharedPreferences(PREFS_NAME, MODE_PRIVATE);
+        if (!prefs.getBoolean("migrated_clean_v171", false)) {
+            prefs.edit()
+                    .putBoolean(KEY_AUTO_FOLLOW_ACCOUNT, false)
+                    .remove(KEY_ACCOUNTS)
+                    .remove(KEY_ACTIVE_ACCOUNT_IDX)
+                    .putBoolean("migrated_clean_v171", true)
+                    .apply();
+        }
         zhPatchScript = loadBestZhScript();
         createNotificationChannel();
 
         applySystemBarsAndKeepAwake();
         setContentView(buildUi());
         registerNetworkMonitor();
-        loadTargetUrl(buildCurrentLaunchUrl());
+        loadTargetUrl(getSavedUrl());
 
         if (isAutoCheckUpdateEnabled()) {
             String feed = getSavedUpdateUrl();
@@ -608,10 +616,10 @@ public class MainActivity extends Activity {
         container.addView(card1, new LinearLayout.LayoutParams(
                 LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT));
 
-        // Card 1.5: Multi-Account & Auto-Follow
+        // Card 1.5: Manual Multi-Account List (auto-switch disabled)
         LinearLayout accCard = makeCard(surface, border);
-        accCard.addView(makeSectionTitle("多账号一键切号与自动跟切", textPrimary));
-        accCard.addView(makeLabel("每行填一个账号（格式：别名|邮箱 或直接填邮箱），先点下方「登录新账号」把各账号登录一次后即可 1 秒免密切换。", textSecondary), makeTopMargin(6));
+        accCard.addView(makeSectionTitle("手动账号列表（仅手动切换）", textPrimary));
+        accCard.addView(makeLabel("已彻底关闭自动抓号与自动切号。切换账号请直接点顶部「账号·额度」手动选择，或在此维护个人列表。", textSecondary), makeTopMargin(6));
 
         accountsInput = makeInput(getAccountsRaw(), "主号|a@gmail.com\n副号1|b@gmail.com", bgMain, border, textPrimary, textSecondary);
         accountsInput.setSingleLine(false);
@@ -619,9 +627,6 @@ public class MainActivity extends Activity {
         accountsInput.setMaxLines(6);
         accountsInput.setInputType(InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_FLAG_MULTI_LINE);
         accCard.addView(accountsInput, makeTopMargin(8));
-
-        accCard.addView(makeSwitchRow("电脑切号时自动跟切（断连自动尝试下一账号）", isAutoFollowAccountEnabled(), textPrimary, checked ->
-                prefs.edit().putBoolean(KEY_AUTO_FOLLOW_ACCOUNT, checked).apply()), makeTopMargin(10));
 
         Button saveAccBtn = makeSolidButton("保存账号列表", Color.WHITE, accentBlue);
         saveAccBtn.setOnClickListener(v -> {
@@ -1013,7 +1018,7 @@ public class MainActivity extends Activity {
 
         @JavascriptInterface
         public void onInstanceDisconnected() {
-            runOnUiThread(() -> handleAutoFollowOnDisconnect());
+            // Disabled: never auto-switch accounts on disconnect
         }
 
         @JavascriptInterface
@@ -1023,8 +1028,7 @@ public class MainActivity extends Activity {
 
         @JavascriptInterface
         public void onAccountDetected(String email, String name) {
-            if (email == null || email.trim().isEmpty()) return;
-            runOnUiThread(() -> registerDetectedAccount(email.trim().toLowerCase(), name == null ? "" : name.trim()));
+            // Disabled: never auto-scrape emails from DOM
         }
     }
 
